@@ -1,4 +1,18 @@
-import { App, FuzzySuggestModal, Modal, Setting } from "obsidian";
+import {
+	App,
+	ConfirmationModal,
+	FuzzySuggestModal,
+	Notice,
+	Setting,
+} from "obsidian";
+import type StereoPlugin from "./main";
+import {
+	CONNECTION_MODE_OPTIONS,
+	createServerId,
+	normalizeServerConfig,
+	type ConnectionMode,
+	type ServerConfig,
+} from "./servers";
 import type { Playlist } from "./subsonic";
 
 interface PlaylistNameOptions {
@@ -8,7 +22,7 @@ interface PlaylistNameOptions {
 }
 
 /** Playlist name prompt: saving the queue, creating, and renaming. */
-export class PlaylistNameModal extends Modal {
+export class PlaylistNameModal extends ConfirmationModal {
 	private onSubmit: (name: string) => void;
 	private name: string;
 	private options: Required<PlaylistNameOptions>;
@@ -30,6 +44,7 @@ export class PlaylistNameModal extends Modal {
 
 	onOpen(): void {
 		this.setTitle(this.options.title);
+		this.modalEl.addClass("mod-narrow");
 
 		new Setting(this.contentEl).setName("Name").addText((text) => {
 			text
@@ -48,24 +63,26 @@ export class PlaylistNameModal extends Modal {
 			text.inputEl.select();
 		});
 
-		new Setting(this.contentEl).addButton((button) =>
+		this.addButton((button) =>
 			button
 				.setButtonText(this.options.cta)
 				.setCta()
-				.onClick(() => {
-					this.submit();
-				})
+				.onClick(() => this.submit())
 		);
+		this.addCancelButton("Cancel");
 	}
 
 	onClose(): void {
 		this.contentEl.empty();
+		super.onClose();
 	}
 
-	private submit(): void {
-		if (!this.name) return;
+	/** Keeps the modal open while the name is empty. */
+	private submit(): boolean {
+		if (!this.name) return true;
 		this.close();
 		this.onSubmit(this.name);
+		return false;
 	}
 }
 
@@ -108,6 +125,35 @@ export class PlaylistPickerModal extends FuzzySuggestModal<PlaylistChoice> {
 	}
 }
 
+/** Fuzzy picker over playlists when sharing one from the player. */
+export class PlaylistSharePickerModal extends FuzzySuggestModal<Playlist> {
+	private playlists: Playlist[];
+	private onPick: (playlist: Playlist) => void;
+
+	constructor(
+		app: App,
+		playlists: Playlist[],
+		onPick: (playlist: Playlist) => void
+	) {
+		super(app);
+		this.setPlaceholder("Share playlist…");
+		this.playlists = playlists;
+		this.onPick = onPick;
+	}
+
+	getItems(): Playlist[] {
+		return this.playlists;
+	}
+
+	getItemText(playlist: Playlist): string {
+		return playlist.name;
+	}
+
+	onChooseItem(playlist: Playlist): void {
+		this.onPick(playlist);
+	}
+}
+
 export interface RadioStationInput {
 	name: string;
 	streamUrl: string;
@@ -115,7 +161,7 @@ export interface RadioStationInput {
 }
 
 /** Add/edit form for a server-side radio station. */
-export class RadioStationModal extends Modal {
+export class RadioStationModal extends ConfirmationModal {
 	private onSubmit: (station: RadioStationInput) => void;
 	private values: RadioStationInput;
 	private isEdit: boolean;
@@ -137,6 +183,7 @@ export class RadioStationModal extends Modal {
 
 	onOpen(): void {
 		this.setTitle(this.isEdit ? "Edit radio station" : "Add radio station");
+		this.modalEl.addClass("mod-narrow");
 
 		new Setting(this.contentEl).setName("Name").addText((text) => {
 			text.setValue(this.values.name).onChange((value) => {
@@ -166,34 +213,36 @@ export class RadioStationModal extends Modal {
 				text.inputEl.placeholder = "https://…";
 			});
 
-		new Setting(this.contentEl).addButton((button) =>
+		this.addButton((button) =>
 			button
 				.setButtonText(this.isEdit ? "Save" : "Add")
 				.setCta()
-				.onClick(() => {
-					this.submit();
-				})
+				.onClick(() => this.submit())
 		);
+		this.addCancelButton("Cancel");
 	}
 
 	onClose(): void {
 		this.contentEl.empty();
+		super.onClose();
 	}
 
-	private submit(): void {
-		if (!this.values.name || !this.values.streamUrl) return;
-		if (!/^https?:\/\//i.test(this.values.streamUrl)) return;
+	/** Keeps the modal open while the name or stream URL is invalid. */
+	private submit(): boolean {
+		if (!this.values.name || !this.values.streamUrl) return true;
+		if (!/^https?:\/\//i.test(this.values.streamUrl)) return true;
 		this.close();
 		this.onSubmit({
 			name: this.values.name,
 			streamUrl: this.values.streamUrl,
 			homePageUrl: this.values.homePageUrl || undefined,
 		});
+		return false;
 	}
 }
 
 /** Danger confirm used before destructive server-side actions. */
-export class ConfirmModal extends Modal {
+export class ConfirmModal extends ConfirmationModal {
 	private message: string;
 	private confirmLabel: string;
 	private onConfirm: () => void;
@@ -213,25 +262,159 @@ export class ConfirmModal extends Modal {
 	}
 
 	onOpen(): void {
+		this.modalEl.addClass("mod-narrow");
 		this.contentEl.createEl("p", { text: this.message });
-		new Setting(this.contentEl)
-			.addButton((button) =>
-				button.setButtonText("Cancel").onClick(() => {
+		this.addButton((button) =>
+			button
+				.setButtonText(this.confirmLabel)
+				.setDestructive()
+				.setCta()
+				.onClick(() => {
 					this.close();
+					this.onConfirm();
 				})
-			)
-			.addButton((button) =>
-				button
-					.setButtonText(this.confirmLabel)
-					.setDestructive()
-					.onClick(() => {
-						this.close();
-						this.onConfirm();
-					})
-			);
+		);
+		this.addCancelButton("Cancel");
 	}
 
 	onClose(): void {
 		this.contentEl.empty();
+		super.onClose();
+	}
+}
+
+/** Add or edit one server configuration. */
+export class ServerEditModal extends ConfirmationModal {
+	private plugin: StereoPlugin;
+	private values: ServerConfig;
+	private isEdit: boolean;
+	private onSubmit: (server: ServerConfig) => void;
+
+	constructor(
+		app: App,
+		plugin: StereoPlugin,
+		initial: ServerConfig | null,
+		onSubmit: (server: ServerConfig) => void
+	) {
+		super(app);
+		this.plugin = plugin;
+		this.isEdit = initial !== null;
+		this.values = normalizeServerConfig(
+			initial ?? {
+				id: createServerId(),
+				name: "",
+				wanUrl: "",
+				lanUrl: "",
+				shareBaseUrl: "",
+				username: "",
+				password: "",
+				connectionMode: "auto",
+			}
+		);
+		this.onSubmit = onSubmit;
+	}
+
+	onOpen(): void {
+		this.setTitle(this.isEdit ? "Edit server" : "Add server");
+		this.modalEl.addClass("mod-narrow");
+
+		new Setting(this.contentEl).setName("Name").addText((text) => {
+			text
+				.setPlaceholder("Home")
+				.setValue(this.values.name)
+				.onChange((value) => {
+					this.values.name = value.trim();
+				});
+			text.inputEl.focus();
+		});
+
+		new Setting(this.contentEl)
+			.setName("WAN URL")
+			.setDesc("Public address of the server, used for share-link fallback.")
+			.addText((text) => {
+				text
+					.setPlaceholder("https://music.example.com")
+					.setValue(this.values.wanUrl)
+					.onChange((value) => {
+						this.values.wanUrl = value.trim();
+					});
+			});
+
+		new Setting(this.contentEl)
+			.setName("LAN URL")
+			.setDesc("Optional local address, preferred in Auto mode.")
+			.addText((text) => {
+				text
+					.setPlaceholder("http://192.168.1.10:4533")
+					.setValue(this.values.lanUrl)
+					.onChange((value) => {
+						this.values.lanUrl = value.trim();
+					});
+			});
+
+		new Setting(this.contentEl)
+			.setName("Share base URL")
+			.setDesc("Public base used for share links, without /share. Empty uses the WAN URL.")
+			.addText((text) => {
+				text
+					.setPlaceholder("https://music.example.com/navidrome")
+					.setValue(this.values.shareBaseUrl)
+					.onChange((value) => {
+						this.values.shareBaseUrl = value.trim();
+					});
+			});
+
+		new Setting(this.contentEl).setName("Username").addText((text) => {
+			text.setValue(this.values.username).onChange((value) => {
+				this.values.username = value.trim();
+			});
+		});
+
+		new Setting(this.contentEl).setName("Password").addText((text) => {
+			text.inputEl.type = "password";
+			text.setValue(this.values.password).onChange((value) => {
+				this.values.password = value;
+			});
+		});
+
+		new Setting(this.contentEl)
+			.setName("Connection mode")
+			.setDesc("Auto prefers LAN and falls back to WAN when it is unreachable.")
+			.addDropdown((dropdown) => {
+				for (const option of CONNECTION_MODE_OPTIONS) {
+					dropdown.addOption(option.value, option.label);
+				}
+				dropdown
+					.setValue(this.values.connectionMode)
+					.onChange((value) => {
+						this.values.connectionMode = value as ConnectionMode;
+					});
+			});
+
+		this.addButton((button) =>
+			button
+				.setButtonText(this.isEdit ? "Save" : "Add")
+				.setCta()
+				.onClick(() => this.submit())
+		);
+		this.addCancelButton("Cancel");
+	}
+
+	onClose(): void {
+		this.contentEl.empty();
+		super.onClose();
+	}
+
+	/** Keeps the modal open while the required fields are missing. */
+	private submit(): boolean {
+		if (!this.values.wanUrl) {
+			new Notice("WAN URL is required.");
+			return true;
+		}
+		if (!this.values.name) this.values.name = this.values.wanUrl;
+		const server = normalizeServerConfig(this.values);
+		this.close();
+		this.onSubmit(server);
+		return false;
 	}
 }

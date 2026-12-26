@@ -52,12 +52,13 @@ globalThis.Audio = FakeAudio;
 const song = (id) => ({ id, title: id, artistId: id, duration: 240 });
 const a = song("a"), b = song("b"), c = song("c"), d = song("d");
 const seed = { kind: "song", id: "a", label: "A station" };
+const flush = () => new Promise((resolve) => setImmediate(resolve));
 
 test("history waits for actual audio, ignoring restore, queue edits, prefetch and failed starts", async (t) => {
 	const { store, audio } = setup(t);
 	store.restore({ queue: [a, b], index: 0, position: 30, volume: 0.5 });
 	await store.addToQueue([c]);
-	store.playNext([d]);
+	await store.playNext([d]);
 	assert.equal(store.history.getEntries().length, 0);
 	audio.playError = new Error("Unavailable");
 	await store.togglePlayPause();
@@ -108,14 +109,14 @@ test("history includes completed repeats, duplicate occurrences and replay after
 	}
 });
 
-test("history retains newest 200 plays, persists metadata only and restores without playback", async (t) => {
+test("history retains newest 1000 plays, persists metadata only and restores without playback", async (t) => {
 	const { store } = setup(t);
 	let persisted;
 	store.history.setPersistence((snapshot) => { persisted = structuredClone(snapshot); });
-	for (let i = 0; i < 205; i++) await store.playTrack({ ...song(String(i)), artist: "Artist", coverArt: "art-id", starred: "2026-09-01T00:00:00Z", password: "secret", url: "https://music.invalid/?token=secret" });
+	for (let i = 0; i < 1005; i++) await store.playTrack({ ...song(String(i)), artist: "Artist", coverArt: "art-id", starred: "2026-09-01T00:00:00Z", password: "secret", url: "https://music.invalid/?token=secret" });
 	const entries = store.history.getEntries();
-	assert.equal(entries.length, 200);
-	assert.equal(entries[0].song.id, "204");
+	assert.equal(entries.length, 1000);
+	assert.equal(entries[0].song.id, "1004");
 	assert.equal(entries.at(-1).song.id, "5");
 	assert.equal(entries[0].song.coverArt, "art-id");
 	assert.equal(entries[0].song.artist, "Artist");
@@ -197,6 +198,33 @@ test("history excludes live radio and unavailable tracks while preserving previo
 	assert.deepEqual(store.history.getEntries(), [entry]);
 });
 
+test("history entries receive favorite updates without duplicates", (t) => {
+	const { store } = setup(t);
+	const connection = store.history.getConnection();
+	store.history.record(a, connection);
+	store.history.record(b, connection);
+	const value = "2026-10-18T00:00:00Z";
+	store.history.updateSong(a.id, { starred: value });
+	store.history.updateSong(a.id, { userRating: 4 });
+	const entries = store.history.getEntries();
+	assert.equal(entries.length, 2);
+	assert.equal(entries.find((entry) => entry.song.id === a.id)?.song.starred, value);
+	assert.equal(entries.find((entry) => entry.song.id === a.id)?.song.userRating, 4);
+	assert.equal(entries.find((entry) => entry.song.id === b.id)?.song.starred, undefined);
+	store.history.updateSong("missing", { starred: value });
+	assert.equal(store.history.getEntries().length, 2);
+});
+
+test("history retains only valid user ratings", (t) => {
+	const { store } = setup(t);
+	const connection = store.history.getConnection();
+	store.history.record({ ...a, userRating: 4 }, connection);
+	store.history.record({ ...b, userRating: 9 }, connection);
+	const entries = store.history.getEntries();
+	assert.equal(entries[0]?.song.userRating, undefined);
+	assert.equal(entries[1]?.song.userRating, 4);
+});
+
 test("connection changes clear history and old queue IDs; passwords and appearance retain history", async (t) => {
 	const settings = { serverUrl: "https://one.invalid", username: "first", password: "secret" };
 	const { store, audio, client } = setup(t, settings);
@@ -226,6 +254,122 @@ test("connection changes clear history and old queue IDs; passwords and appearan
 	assert.equal(store.history.getEntries().length, 0);
 });
 
+test("keeping playback across servers retains history, queue and undo", async (t) => {
+	const settings = { serverUrl: "https://one.invalid", username: "first", keepPlaybackAcrossServers: true };
+	const { store } = setup(t, settings);
+	await store.playTrack(a);
+	await store.playTrack(b);
+	const first = store.history.getEntries()[0];
+	settings.username = "second";
+	store.syncConnection();
+	assert.equal(store.history.getEntries().length, 2);
+	assert.deepEqual(store.getState().queue, [b]);
+	assert.equal(store.getState().canUndo, true);
+	assert.equal(store.history.getEntries()[0].connection, first.connection);
+	// Plays from the new account join the same list, tagged with its own key.
+	await store.playTrack(c);
+	const entries = store.history.getEntries();
+	assert.equal(entries.length, 3);
+	assert.notEqual(entries[0].connection, first.connection);
+	assert.equal(entries.at(-1).connection, first.connection);
+	// A snapshot written by the other account is accepted while the setting is on.
+	store.history.restore(
+		{ connection: first.connection, entries: [{ song: a, playedAt: 1 }] },
+		store.history.getConnection()
+	);
+	assert.deepEqual(store.history.getEntries().map((entry) => entry.song.id), ["a"]);
+	// Turning the setting off restores the old, per-account behaviour.
+	settings.keepPlaybackAcrossServers = false;
+	settings.username = "third";
+	store.syncConnection();
+	assert.deepEqual(store.history.getEntries(), []);
+	assert.deepEqual(store.getState().queue, []);
+});
+
+test("availability probes the inherited queue and drops verdicts with the old account", async (t) => {
+	const settings = { serverUrl: "https://one.invalid", username: "first", keepPlaybackAcrossServers: true };
+	const { store, client } = setup(t, settings);
+	const probed = [];
+	client.getSong = async (id) => { probed.push(id); return id === b.id ? b : null; };
+	await store.playTrack(a);
+	// Playing it on this account is proof enough, so it needs no probe there.
+	store.availability.ensure([a.id]);
+	await flush();
+	assert.deepEqual(probed, []);
+	assert.equal(store.availability.isPresent(a.id), true);
+	// Switching accounts keeps the queue but throws the old verdicts away:
+	// proof from one server says nothing about the next.
+	await store.addToQueue([b, c]);
+	settings.username = "second";
+	store.syncConnection();
+	await flush();
+	assert.deepEqual(probed.sort(), ["a", "b", "c"]);
+	assert.equal(store.availability.isPresent(b.id), true);
+	assert.equal(store.availability.isMissing(c.id), true);
+	assert.equal(store.availability.isMissing(a.id), true);
+	// Ids that already have a verdict are never probed twice.
+	probed.length = 0;
+	store.availability.ensure([a.id, b.id, c.id]);
+	await flush();
+	assert.deepEqual(probed, []);
+	// Turning the setting off drops the inherited queue and its verdicts.
+	settings.keepPlaybackAcrossServers = false;
+	settings.username = "third";
+	store.syncConnection();
+	assert.equal(store.availability.isMissing(c.id), false);
+	assert.deepEqual(store.getState().queue, []);
+});
+
+test("a track the server confirms missing is skipped without an error", async (t) => {
+	const { store, audio, client } = setup(t);
+	client.getSong = async (id) => (id === b.id ? null : c);
+	await store.setQueue([a, b, c], 1);
+	audio.dispatchEvent(new Event("error"));
+	await flush();
+	assert.equal(store.availability.isMissing(b.id), true);
+	assert.equal(store.getState().track?.id, "c");
+	assert.equal(store.getState().error, null);
+});
+
+test("an unconfirmed media error keeps the track and reports it", async (t) => {
+	const { store, audio, client } = setup(t);
+	client.getSong = async () => { throw new Error("offline"); };
+	await store.setQueue([a, b, c], 1);
+	audio.dispatchEvent(new Event("error"));
+	await flush();
+	assert.equal(store.availability.isMissing(b.id), false);
+	assert.equal(store.getState().track?.id, "b");
+	assert.equal(store.getState().error, "Could not play this track.");
+	// The server answering "it is still there" is an ordinary error too.
+	client.getSong = async (id) => (id === b.id ? b : null);
+	audio.dispatchEvent(new Event("error"));
+	await flush();
+	assert.equal(store.availability.isMissing(b.id), false);
+	assert.equal(store.getState().track?.id, "b");
+	assert.equal(store.getState().error, "Could not play this track.");
+});
+
+test("known-missing tracks are stepped over before their stream is requested", async (t) => {
+	const { store, audio, client } = setup(t);
+	client.getSong = async (id) => (id === b.id ? null : c);
+	store.availability.markMissing(b.id);
+	await store.setQueue([a, b, c], 1);
+	assert.equal(store.getState().track?.id, "c");
+	assert.equal(store.getState().error, null);
+});
+
+test("a restored queue is checked against the server when keeping across servers", async (t) => {
+	const { store, client } = setup(t, { keepPlaybackAcrossServers: true });
+	const probed = [];
+	client.getSong = async (id) => { probed.push(id); return id === a.id ? a : null; };
+	store.restore({ queue: [a, b], index: 0, position: 0, volume: 0.5 });
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["a", "b"]);
+	await flush();
+	assert.deepEqual(probed.sort(), ["a", "b"]);
+	assert.equal(store.availability.isMissing(b.id), true);
+	assert.equal(store.availability.isMissing(a.id), false);
+});
+
 test("late playing events from the previous account never enter the new history", async (t) => {
 	const settings = { username: "first" };
 	const { store, audio } = setup(t, settings);
@@ -246,6 +390,7 @@ function setup(t, settings = {}) {
 		streamUrl: (id) => `https://music.invalid/${id}`,
 		getSimilarSongs: async () => [b, c, d],
 		getRandomSongs: async () => [],
+		getSong: async () => null,
 		scrobble: async () => {},
 	};
 	const store = new PlayerStore(client, () => ({ serverUrl: "https://music.invalid", username: "listener", scrobbleEnabled: false, stationBatchSize: 5, ...settings }));
@@ -313,8 +458,29 @@ test("move to next handles entries before and after current, and disables no-ops
 	assert.deepEqual(store.getState().queue, [b, a, d, a, c]);
 	assert.equal(store.getState().index, 1);
 	store.clearQueue();
-	store.playNext([a, b]);
+	await store.playNext([a, b]);
 	assert.equal(store.canMoveToNext(0), false);
+});
+
+test("play next inserts after the current track while add to queue appends", async (t) => {
+	const { store } = setup(t);
+	await store.setQueue([a, b, c], 1);
+	await store.playNext([d]);
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["a", "b", "d", "c"]);
+	await store.addToQueue([a]);
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["a", "b", "d", "c", "a"]);
+});
+
+test("play next starts playback when nothing is queued yet", async (t) => {
+	const { store, audio } = setup(t);
+	assert.equal(store.getState().index, -1);
+	await store.playNext([b, c]);
+	const state = store.getState();
+	assert.deepEqual(state.queue.map((song) => song.id), ["b", "c"]);
+	assert.equal(state.index, 0);
+	assert.equal(state.track?.id, "b");
+	assert.equal(state.playing, true);
+	assert.equal(audio.src, "https://music.invalid/b");
 });
 
 for (const paused of [false, true]) {
@@ -478,6 +644,7 @@ test("paused restoration reports media errors and stream configuration failures"
 	store.clearQueue();
 	await store.undoQueue();
 	audio.dispatchEvent(new Event("error"));
+	await flush();
 	assert.equal(store.getState().error, "Could not play this track.");
 	store.clearQueue();
 	client.streamUrl = () => { throw new Error("Configure the server"); };
@@ -499,17 +666,6 @@ test("a stale play rejection cannot overwrite playback restored by undo", async 
 	assert.equal(store.getState().track.id, "a");
 	assert.equal(store.getState().playing, true);
 	assert.equal(store.getState().error, null);
-});
-
-test("undo can restore a queue that had no selected track", async (t) => {
-	const { store, audio } = setup(t);
-	store.playNext([a, b]);
-	store.clearQueue();
-	await store.undoQueue();
-	assert.deepEqual(store.getState().queue, [a, b]);
-	assert.equal(store.getState().index, -1);
-	assert.equal(store.getState().track, null);
-	assert.equal(audio.src, "");
 });
 
 function repeatMode(store, mode) {
@@ -561,17 +717,14 @@ for (const mode of ["off", "queue", "track"]) {
 		}
 	});
 
-	test(`${mode}: empty and unselected queues cannot restart; clear stops and undo keeps the current repeat selection`, async (t) => {
+	test(`${mode}: an empty queue cannot restart; clear stops and undo keeps the current repeat selection`, async (t) => {
 		const { store, audio, saved } = setup(t);
 		repeatMode(store, mode);
-		for (const queued of [false, true]) {
-			if (queued) store.playNext([a, b]);
-			assert.equal(store.canNext(), false);
-			await store.next();
-			audio.finish();
-			assert.equal(audio.src, "");
-			assert.equal(store.getState().playing, false);
-		}
+		assert.equal(store.canNext(), false);
+		await store.next();
+		audio.finish();
+		assert.equal(audio.src, "");
+		assert.equal(store.getState().playing, false);
 		await store.setQueue([a, b], 1);
 		audio.tick(32);
 		await store.togglePlayPause();
@@ -656,6 +809,255 @@ for (const mode of ["off", "queue", "track"]) {
 		assert.equal(store.getState().track, other);
 	});
 }
+
+test("shuffle mode restores the original order after manual reordering", async (t) => {
+	const { store, saved } = setup(t);
+	await store.setQueue([a, b, c, d], 1);
+	const original = store.getState().queue;
+	store.toggleShuffle();
+	assert.equal(store.getState().shuffle, true);
+	assert.equal(store.getState().track, b);
+	assert.equal(store.getState().index, 0);
+	assert.equal(saved.at(-1).shuffle, true);
+	store.shuffleQueue();
+	assert.equal(store.getState().track, b);
+	store.toggleShuffle();
+	assert.equal(store.getState().shuffle, false);
+	assert.deepEqual(store.getState().queue, original);
+	assert.equal(store.getState().track, b);
+	assert.equal(store.getState().index, 1);
+	assert.equal(saved.at(-1).shuffle, false);
+});
+
+test("shuffle mode stops restoring after queue entries change", async (t) => {
+	const { store } = setup(t);
+	await store.setQueue([a, b, c], 0);
+	store.toggleShuffle();
+	store.playNext([d]);
+	const edited = [...store.getState().queue];
+	assert.equal(store.getState().shuffle, true);
+	store.toggleShuffle();
+	assert.equal(store.getState().shuffle, false);
+	assert.deepEqual(store.getState().queue, edited);
+	assert.equal(store.getState().queue.length, 4);
+});
+
+test("shuffle applies to a new queue and keeps its original order", async (t) => {
+	const { store } = setup(t);
+	await store.setQueue([a, b, c], 0);
+	store.toggleShuffle();
+	await store.setQueue([d, b, c], 1);
+	assert.equal(store.getState().shuffle, true);
+	assert.equal(store.getState().index, 0);
+	assert.equal(store.getState().track, b);
+	store.toggleShuffle();
+	assert.equal(store.getState().shuffle, false);
+	assert.deepEqual(store.getState().queue, [d, b, c]);
+	assert.equal(store.getState().index, 1);
+	assert.equal(store.getState().track, b);
+	await store.setQueue([a, b], 0);
+	store.toggleShuffle();
+	assert.equal(store.getState().shuffle, true);
+	await store.setQueue([a], 0);
+	assert.equal(store.getState().shuffle, false);
+});
+
+test("random and shuffle flags restore safely", (t) => {
+	const { store } = setup(t);
+	store.restore({ queue: [a, b], index: 0, position: 12, volume: 0.4, shuffle: true });
+	assert.equal(store.getState().shuffle, true);
+	assert.equal(store.getState().random, false);
+	store.restore({
+		queue: [a],
+		index: 0,
+		position: 12,
+		volume: 0.4,
+		random: true,
+		repeat: "track",
+		shuffle: true,
+	});
+	assert.equal(store.getState().random, true);
+	assert.equal(store.getState().shuffle, false);
+	assert.equal(store.getState().repeat, "track");
+	store.restore({ queue: [], index: -1, position: 0, volume: 0.4, random: true });
+	assert.equal(store.getState().random, false);
+});
+
+test("random mode keeps a loaded track past three seconds and starts from it", async (t) => {
+	const { store, audio, client } = setup(t);
+	await store.setQueue([a, b], 0);
+	audio.tick(4);
+	repeatMode(store, "track");
+	let calls = 0;
+	client.getRandomSongs = async () => {
+		calls++;
+		return [c];
+	};
+	assert.equal(await store.toggleRandom(), true);
+	assert.equal(calls, 0);
+	assert.equal(store.getState().random, true);
+	assert.equal(store.getState().track, a);
+	assert.deepEqual(store.getState().queue, [a]);
+	assert.equal(store.getState().repeat, "track");
+	assert.equal(store.getState().shuffle, false);
+	await store.next();
+	assert.equal(calls, 1);
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["a", "c"]);
+	assert.equal(store.getState().track, c);
+});
+
+test("random mode replaces a track that has only just started", async (t) => {
+	const { store, audio, client } = setup(t);
+	await store.setQueue([a, b], 0);
+	audio.tick(1);
+	client.getRandomSongs = async () => [c];
+	assert.equal(await store.toggleRandom(), true);
+	assert.equal(store.getState().track, c);
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["c"]);
+});
+
+test("random mode walks its generated queue and fetches only at the end", async (t) => {
+	const { store, audio, client } = setup(t);
+	const pool = [b, c, d, a];
+	let calls = 0;
+	client.getRandomSongs = async () => [pool[calls++]];
+	assert.equal(await store.toggleRandom(), true);
+	await store.next();
+	await store.next();
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["b", "c", "d"]);
+	assert.equal(store.getState().index, 2);
+	const fetched = calls;
+	audio.tick(5);
+	await store.previous();
+	assert.equal(store.getState().track?.id, "c");
+	await store.previous();
+	assert.equal(store.getState().track?.id, "b");
+	assert.equal(calls, fetched);
+	await store.next();
+	assert.equal(store.getState().track?.id, "c");
+	await store.next();
+	assert.equal(store.getState().track?.id, "d");
+	assert.equal(calls, fetched);
+	await store.next();
+	assert.equal(store.getState().track?.id, "a");
+	assert.equal(calls, fetched + 1);
+});
+
+test("natural completion advances inside the random queue and appends at the end", async (t) => {
+	const { store, audio, client } = setup(t);
+	const pool = [b, c, d, a];
+	let calls = 0;
+	client.getRandomSongs = async () => [pool[calls++]];
+	assert.equal(await store.toggleRandom(), true);
+	audio.finish();
+	await flush();
+	audio.finish();
+	await flush();
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["b", "c", "d"]);
+	assert.equal(calls, 3);
+	await store.previous();
+	audio.finish();
+	await flush();
+	assert.equal(store.getState().track?.id, "d");
+	assert.equal(calls, 3);
+	audio.finish();
+	await flush();
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["b", "c", "d", "a"]);
+	assert.equal(calls, 4);
+});
+
+test("repeat track works inside random mode and cycles off/track", async (t) => {
+	const { store, audio, client } = setup(t);
+	const pool = [b, c, d];
+	let calls = 0;
+	client.getRandomSongs = async () => [pool[calls++]];
+	assert.equal(await store.toggleRandom(), true);
+	store.cycleRepeat();
+	assert.equal(store.getState().repeat, "track");
+	audio.finish();
+	await flush();
+	assert.equal(store.getState().track, b);
+	assert.equal(calls, 1);
+	await store.next();
+	assert.equal(store.getState().track, c);
+	assert.equal(calls, 2);
+	store.cycleRepeat();
+	assert.equal(store.getState().repeat, "off");
+	audio.finish();
+	await flush();
+	assert.equal(store.getState().track, d);
+	assert.equal(calls, 3);
+});
+
+test("turning random off keeps the generated queue and cancels pending fetches", async (t) => {
+	const { store, audio, client } = setup(t);
+	client.getRandomSongs = async () => [b];
+	assert.equal(await store.toggleRandom(), true);
+	let resolve;
+	client.getRandomSongs = () => new Promise((done) => { resolve = done; });
+	const pending = store.next();
+	assert.equal(await store.toggleRandom(), true);
+	resolve([c]);
+	await pending;
+	assert.equal(store.getState().random, false);
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["b"]);
+	const assignments = audio.assignments;
+	audio.finish();
+	await flush();
+	assert.equal(audio.assignments, assignments);
+	assert.equal(store.getState().playing, false);
+});
+
+test("previous cancels a pending random fetch and moves back in the queue", async (t) => {
+	const { store, audio, client } = setup(t);
+	const pool = [b, c, d];
+	let calls = 0;
+	client.getRandomSongs = async () => [pool[calls++]];
+	assert.equal(await store.toggleRandom(), true);
+	await store.next();
+	let resolve;
+	client.getRandomSongs = () => new Promise((done) => { resolve = done; });
+	audio.finish();
+	await store.previous();
+	resolve([d]);
+	await flush();
+	assert.equal(store.getState().track?.id, "b");
+	assert.deepEqual(store.getState().queue.map((song) => song.id), ["b", "c"]);
+	assert.equal(store.getState().random, true);
+});
+
+test("random fetch failures leave the player stopped or retryable", async (t) => {
+	const { store, audio, client } = setup(t);
+	client.getRandomSongs = async () => { throw new Error("offline"); };
+	assert.equal(await store.toggleRandom(), false);
+	assert.equal(store.getState().random, false);
+	assert.equal(store.getState().error, "offline");
+
+	client.getRandomSongs = async () => [b];
+	assert.equal(await store.toggleRandom(), true);
+	client.getRandomSongs = async () => { throw new Error("offline"); };
+	audio.finish();
+	await flush();
+	assert.equal(store.getState().random, true);
+	assert.equal(store.getState().error, "offline");
+	assert.equal(store.getState().playing, false);
+});
+
+test("explicit playback and queue edits turn random off", async (t) => {
+	const { store, client } = setup(t);
+	client.getRandomSongs = async () => [b];
+	assert.equal(await store.toggleRandom(), true);
+	await store.playTrack(c);
+	assert.equal(store.getState().random, false);
+
+	assert.equal(await store.toggleRandom(), true);
+	store.playNext([d]);
+	assert.equal(store.getState().random, false);
+
+	assert.equal(await store.toggleRandom(), true);
+	await store.addToQueue([a]);
+	assert.equal(store.getState().random, false);
+});
 
 test("prefetch follows repeat boundaries, queue edits and shuffled order without changing playback", async (t) => {
 	const { store, audio } = setup(t);
@@ -769,6 +1171,7 @@ test("failed repeat starts and media errors stop without automatic retries", asy
 		audio.error = { code: 3 };
 		audio.dispatchEvent(new Event("error"));
 		audio.finish();
+		await flush();
 		assert.equal(store.getState().track, b);
 		assert.equal(store.getState().playing, false);
 		assert.equal(store.getState().error, "Could not play this track.");

@@ -20,6 +20,24 @@ handling. A radio entry that ends advances to the entry after it (wrapping under
 repeat queue), but never restarts itself through repeat track, a wrap or
 duplicate entry carrying the same stream URL, or an error.
 
+Random and shuffle coverage checks the two-state shuffle and its original-order
+restore after manual reorders (but not after entries change), shuffle applied to
+replaced queues, keeping a loaded track past three seconds when random starts,
+replacing a just-started track, walking the generated random queue with Previous
+and Next, appending only at its end during manual and natural progression,
+repeat-one inside random, pending-fetch cancellation, fetch failures, explicit
+playback turning random off, and safe snapshot restoration.
+
+Favorite coverage checks learning statuses from list/queue data, explicit
+star/unstar toggles, stale copies being overridden by local state, failed
+requests leaving the previous state untouched, connection changes clearing the
+session index, radio entries skipping server calls, and subscriber cleanup.
+
+Rating coverage checks learning `userRating`, setting and clearing stars,
+clicking the current value, stale copies, failed writes, connection resets,
+radio entries, and subscriber cleanup. History tests also verify that valid
+ratings are persisted and invalid values are dropped.
+
 Live verification for issue #1 (2026-09-05, Obsidian with Navidrome):
 
 - DOM drag moved a duplicate across the current occurrence without reloading

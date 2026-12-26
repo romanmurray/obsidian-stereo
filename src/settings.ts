@@ -4,12 +4,44 @@ import {
 	Setting,
 	setIcon,
 	type SettingDefinitionItem,
+	type SettingGroupItem,
 } from "obsidian";
 import type StereoPlugin from "./main";
-import { SubsonicError } from "./subsonic";
+import { ConfirmModal, ServerEditModal } from "./modals";
+import {
+	activeServer,
+	connectionModeLabel,
+	createServerId,
+	normalizeServerConfig,
+	serverApiUrl,
+	serverLabel,
+	type ServerConfig,
+} from "./servers";
+import { SubsonicError, type AlbumListType } from "./subsonic";
 
 /** What left-clicking a track row in the library does. */
 export type TrackClickAction = "play" | "addToQueue" | "none";
+
+/** Server album ordering plus client-side date, rating, and favorite sorts. */
+export type AlbumSort =
+	| AlbumListType
+	| "releaseDate"
+	| "rating"
+	| "favorites";
+
+/** Client-side ordering for the Library Tracks tab. */
+export type TrackSort =
+	| "title"
+	| "artist"
+	| "album"
+	| "newest"
+	| "oldest"
+	| "releaseYear"
+	| "releaseYearOldest"
+	| "rating"
+	| "favorites"
+	| "plays"
+	| "random";
 
 /** How the Now Playing screen presents the current track. */
 export type NowPlayingView =
@@ -33,6 +65,38 @@ export type RadioVisualization = "radio" | "boombox" | "follow";
 
 /** Horizontal alignment of the lyrics panel text. */
 export type LyricsAlign = "left" | "center" | "right";
+
+/** Lifetime presets for newly created share links. */
+export type ShareTtlPreset = "1h" | "24h" | "7d" | "30d" | "1y";
+
+/** Background painted behind a Stereo pane. */
+export type PaneBackground = "theme" | "secondary" | "primary" | "custom";
+
+/**
+ * The custom colour is a plain hex string because the native colour picker
+ * only speaks `#rrggbb`.
+ */
+export const PANE_BACKGROUNDS: {
+	value: PaneBackground;
+	label: string;
+}[] = [
+	{ value: "theme", label: "Follow the theme" },
+	{ value: "secondary", label: "Sidebar colour" },
+	{ value: "primary", label: "Main area colour" },
+	{ value: "custom", label: "Custom colour" },
+];
+
+export const SHARE_TTL_PRESETS: ReadonlyArray<{
+	value: ShareTtlPreset;
+	label: string;
+	ms: number;
+}> = [
+	{ value: "1h", label: "1 hour", ms: 60 * 60 * 1000 },
+	{ value: "24h", label: "24 hours", ms: 24 * 60 * 60 * 1000 },
+	{ value: "7d", label: "7 days", ms: 7 * 24 * 60 * 60 * 1000 },
+	{ value: "30d", label: "30 days", ms: 30 * 24 * 60 * 60 * 1000 },
+	{ value: "1y", label: "1 year", ms: 365 * 24 * 60 * 60 * 1000 },
+];
 
 /** Options for the internet-radio visualization dropdown. */
 export const RADIO_VISUALIZATIONS: {
@@ -67,14 +131,100 @@ export const NOW_PLAYING_VIEWS: {
 ];
 
 export interface StereoSettings {
-	serverUrl: string;
-	username: string;
-	password: string;
+	servers: ServerConfig[];
+	activeServerId: string;
+	/** Legacy single-server fields; only used while migrating old data. */
+	serverUrl?: string;
+	username?: string;
+	password?: string;
+	/** Legacy global share base; migrated into the first ServerConfig. */
+	shareBaseUrl?: string;
 	trackClickAction: TrackClickAction;
+	/** Album grid order used by the Library Albums tab. */
+	albumSort: AlbumSort;
+	/** Album order on an artist page. */
+	artistAlbumSort: AlbumSort;
+	/** Track order on the Library Tracks tab. */
+	trackSort: TrackSort;
+	/** Use the WAN address for Navidrome browser links; LAN when off. */
+	preferWanForBrowser: boolean;
 	/** Report plays back to the server so play counts stay accurate. */
 	scrobbleEnabled: boolean;
+	/** Show the volume button and popover; when off, output stays at 100%. */
+	volumeControl: boolean;
+	/** Seconds the time labels and the seek-bar wheel jump by. */
+	seekStep: number;
+	/** Show the dice button in the extras row. */
+	showRandomButton: boolean;
+	/** Show the repeat button in the extras row or transport row. */
+	showRepeatButton: boolean;
+	/** Show the shuffle button in the extras row or transport row. */
+	showShuffleButton: boolean;
+	/** Show the heart button for the current track. */
+	showFavoriteButton: boolean;
+	/** Show the add-to-playlist button for the current track. */
+	showPlaylistButton: boolean;
+	/** Show the button that starts a station from the current track. */
+	showStationButton: boolean;
+	/** Show the share button for the current track. */
+	showShareButton: boolean;
+	/** Show the button that opens the current album in Navidrome. */
+	showNavidromeButton: boolean;
+	/** Show the button that downloads the current track to the clipboard. */
+	showDownloadButton: boolean;
+	/** Show the button that opens the player in a separate desktop window. */
+	showNewWindowButton: boolean;
+	/** Show the queue panel button in the extras row. */
+	showQueueButton: boolean;
+	/** Show the lyrics panel button in the extras row. */
+	showLyricsButton: boolean;
+	/** Move repeat and shuffle beside Previous/Next instead of the extras row. */
+	repeatShuffleInTransport: boolean;
+	/** Ids of the extras buttons, in the order the player renders them. */
+	extrasOrder: string[];
+	/** Reopen the left/right sidebar panes that were open when the plugin unloaded. */
+	restoreOpenViews: boolean;
+	/** Show the play/pause control in Obsidian's status bar. */
+	showStatusBarPlayer: boolean;
+	/** Show previous, play/pause, and next together in the status bar. */
+	showStatusBarTransport: boolean;
+	/** Show the server switcher in the status-bar mini player. */
+	showStatusBarServers: boolean;
+	/** Scale of the status-bar mini player, in percent. */
+	statusBarScale: number;
+	/**
+	 * Background behind a Stereo pane. `theme` leaves Obsidian's own colour in
+	 * place; the other modes paint a fixed one.
+	 */
+	paneBackground: PaneBackground;
+	/** Hex colour used when `paneBackground` is `custom`. */
+	paneBackgroundCustom: string;
+	/** Persisted open state of the status-bar mini-player queue. */
+	statusBarQueueOpen: boolean;
+	/** Persisted open state of the status-bar mini-player lyrics. */
+	statusBarLyricsOpen: boolean;
+	/** Rows the status-bar queue and lyrics show before scrolling. */
+	statusBarExtraRows: number;
+	/** Show 1–5 star ratings in track lists. */
+	showRating: boolean;
+	/** Show rating and favorite controls in the album-art corners. */
+	showArtOverlays: boolean;
+	/** Show the rating star button in the extras row. */
+	showRatingButton: boolean;
+	/** Show copy actions in contextual menus. */
+	contextualCopyButtons: boolean;
+	/** Mark octo-fiesta streaming items with an External badge and cover frame. */
+	highlightExternal: boolean;
+	/** Show share actions and the share-link manager. */
+	sharingEnabled: boolean;
+	/** Preselected lifetime for new share links. */
+	shareDefaultTtl: ShareTtlPreset;
+	/** Initial state of the Allow downloads checkbox. */
+	shareDownloadsByDefault: boolean;
 	/** Tracks added per station batch. */
 	stationBatchSize: number;
+	/** Keep the play history and the queue when the active server changes. */
+	keepPlaybackAcrossServers: boolean;
 	nowPlayingView: NowPlayingView;
 	/** Which visualizer internet-radio streams show (overrides nowPlayingView). */
 	radioVisualization: RadioVisualization;
@@ -92,13 +242,192 @@ export interface StereoSettings {
 	searchSongCount: number;
 }
 
+/**
+ * Keys that show or hide one extras button. Narrower than `keyof
+ * StereoSettings` on purpose: a toggle may only point at a boolean.
+ */
+type ExtraButtonKey =
+	| "showRepeatButton"
+	| "showShuffleButton"
+	| "showQueueButton"
+	| "showLyricsButton"
+	| "showStationButton"
+	| "showRandomButton"
+	| "showPlaylistButton"
+	| "showShareButton"
+	| "showNavidromeButton"
+	| "showDownloadButton"
+	| "showNewWindowButton"
+	| "showRatingButton"
+	| "showFavoriteButton"
+	| "volumeControl";
+
+/**
+ * The extras row, listed in its default order. `extrasOrder` decides what the
+ * player actually renders; both surfaces lay their buttons out from it and skip
+ * the ids they do not have.
+ */
+export const EXTRA_BUTTONS: ReadonlyArray<{
+	id: string;
+	name: string;
+	desc: string;
+	key: ExtraButtonKey;
+}> = [
+	{
+		id: "repeat",
+		name: "Repeat button",
+		desc: "Show the repeat button in the extras row or the transport row.",
+		key: "showRepeatButton",
+	},
+	{
+		id: "shuffle",
+		name: "Shuffle button",
+		desc: "Show the shuffle button in the extras row or the transport row.",
+		key: "showShuffleButton",
+	},
+	{
+		id: "queue",
+		name: "Queue button",
+		desc: "Show the button that opens the queue panel next to the album art.",
+		key: "showQueueButton",
+	},
+	{
+		id: "lyrics",
+		name: "Lyrics button",
+		desc: "Show the button that opens the lyrics panel next to the album art.",
+		key: "showLyricsButton",
+	},
+	{
+		id: "station",
+		name: "Mix button",
+		desc: "Show the button that starts a mix from the current track.",
+		key: "showStationButton",
+	},
+	{
+		id: "random",
+		name: "Random song button",
+		desc: "Show the dice toggle. It keeps playing random songs until you turn it off.",
+		key: "showRandomButton",
+	},
+	{
+		id: "playlist",
+		name: "Add to playlist button",
+		desc: "Show the add-to-playlist button in the extras row for the current track.",
+		key: "showPlaylistButton",
+	},
+	{
+		id: "share",
+		name: "Share button",
+		desc: "Show the share button for the current track. Share links must also be enabled.",
+		key: "showShareButton",
+	},
+	{
+		id: "navidrome",
+		name: "Navidrome button",
+		desc: "Show the button that opens the current album in the Navidrome web UI.",
+		key: "showNavidromeButton",
+	},
+	{
+		id: "download",
+		name: "Download button",
+		desc: "Show the button that downloads the current track and copies the file to the clipboard. Requires server downloads.",
+		key: "showDownloadButton",
+	},
+	{
+		id: "newWindow",
+		name: "Open in new window button",
+		desc: "Show the button that opens the player in a separate desktop window. This setting does not affect the status-bar player.",
+		key: "showNewWindowButton",
+	},
+	{
+		id: "rating",
+		name: "Rating button",
+		desc: "Show the star rating button in the extras row, next to the favorite heart.",
+		key: "showRatingButton",
+	},
+	{
+		id: "favorite",
+		name: "Favorite button",
+		desc: "Show the heart button in the extras row for the current track.",
+		key: "showFavoriteButton",
+	},
+	{
+		id: "volume",
+		name: "Volume control",
+		desc: "Show the volume button. When off, playback stays at 100% and volume is controlled by the device.",
+		key: "volumeControl",
+	},
+];
+
+/**
+ * Make a stored button order usable: unknown ids (dropped buttons, hand-edited
+ * data) disappear, duplicates keep their first position, and buttons missing
+ * from the array — the ones added by a newer version — are appended in their
+ * default order. Always returns a fresh array.
+ */
+export function normalizeExtrasOrder(stored: unknown): string[] {
+	const known = EXTRA_BUTTONS.map((button) => button.id);
+	const order: string[] = [];
+	if (Array.isArray(stored)) {
+		for (const id of stored) {
+			if (typeof id === "string" && known.includes(id) && !order.includes(id)) {
+				order.push(id);
+			}
+		}
+	}
+	for (const id of known) {
+		if (!order.includes(id)) order.push(id);
+	}
+	return order;
+}
+
 export const DEFAULT_SETTINGS: StereoSettings = {
-	serverUrl: "",
-	username: "",
-	password: "",
+	servers: [],
+	activeServerId: "",
 	trackClickAction: "play",
+	albumSort: "alphabeticalByName",
+	artistAlbumSort: "releaseDate",
+	trackSort: "title",
+	preferWanForBrowser: true,
 	scrobbleEnabled: true,
+	volumeControl: true,
+	seekStep: 5,
+	showRandomButton: true,
+	showRepeatButton: true,
+	showShuffleButton: true,
+	showFavoriteButton: true,
+	showPlaylistButton: true,
+	showStationButton: true,
+	showShareButton: true,
+	showNavidromeButton: true,
+	showDownloadButton: true,
+	showNewWindowButton: true,
+	showQueueButton: true,
+	showLyricsButton: true,
+	repeatShuffleInTransport: false,
+	// A fresh copy per settings object; normalizeExtrasOrder always returns a
+	// new array, so this one is never mutated.
+	extrasOrder: EXTRA_BUTTONS.map((button) => button.id),
+	restoreOpenViews: true,
+	showStatusBarPlayer: true,
+	showStatusBarTransport: false,
+	showStatusBarServers: true,
+	statusBarScale: 100,
+	paneBackground: "theme",
+	paneBackgroundCustom: "#1e1e1e",
+	statusBarQueueOpen: false,
+	statusBarLyricsOpen: false,
+	statusBarExtraRows: 7,
+	showRating: false,
+	showArtOverlays: true,
+	showRatingButton: true,
+	contextualCopyButtons: true,
+	highlightExternal: true,
+	sharingEnabled: true,
+	shareDefaultTtl: "7d",
+	shareDownloadsByDefault: false,
 	stationBatchSize: 30,
+	keepPlaybackAcrossServers: false,
 	nowPlayingView: "record",
 	radioVisualization: "radio",
 	lyricsOnlineLookup: true,
@@ -111,6 +440,73 @@ export const DEFAULT_SETTINGS: StereoSettings = {
 	searchAlbumCount: 4,
 	searchSongCount: 10,
 };
+
+/**
+ * Convert legacy flat server fields into the multi-server shape. Existing
+ * history/queue hashes stay valid because they use the WAN URL and username.
+ */
+export function migrateSettings(
+	raw: Record<string, unknown>
+): Partial<StereoSettings> {
+	const rawServers = Array.isArray(raw.servers) ? raw.servers : [];
+	const servers = rawServers
+		.filter((value): value is Record<string, unknown> => !!value && typeof value === "object")
+		.map((value) => normalizeServerConfig(value));
+	if (servers.length > 0) {
+		const activeServerId =
+			typeof raw.activeServerId === "string" &&
+			servers.some((server) => server.id === raw.activeServerId)
+				? raw.activeServerId
+				: servers[0]?.id ?? "";
+		const {
+			serverUrl: _serverUrl,
+			username: _username,
+			password: _password,
+			shareBaseUrl: _shareBaseUrl,
+			...rest
+		} = raw;
+		return {
+			...(rest as Partial<StereoSettings>),
+			servers,
+			activeServerId,
+		};
+	}
+
+	const legacyUrl = typeof raw.serverUrl === "string" ? raw.serverUrl.trim() : "";
+	const legacyUser = typeof raw.username === "string" ? raw.username : "";
+	const legacyPass = typeof raw.password === "string" ? raw.password : "";
+	if (!legacyUrl && !legacyUser && !legacyPass) {
+		return {
+			...(raw as Partial<StereoSettings>),
+			servers: [],
+			activeServerId: "",
+		};
+	}
+
+	const legacy = normalizeServerConfig({
+		id: createServerId(),
+		name: "Server",
+		wanUrl: legacyUrl,
+		lanUrl: "",
+		shareBaseUrl:
+			typeof raw.shareBaseUrl === "string" ? raw.shareBaseUrl : "",
+		username: legacyUser,
+		password: legacyPass,
+		connectionMode: "auto",
+	});
+	const {
+		serverUrl: _serverUrl,
+		username: _username,
+		password: _password,
+		shareBaseUrl: _shareBaseUrl,
+		...rest
+	} = raw;
+	return {
+		...(rest as Partial<StereoSettings>),
+		servers: [legacy],
+		activeServerId: legacy.id,
+	};
+}
 
 /** Search delay presets — users think in feel, not milliseconds. */
 const SEARCH_SPEEDS: ReadonlyArray<{ ms: number; label: string }> = [
@@ -135,12 +531,40 @@ const FONT_SUGGESTIONS = [
 
 type ConnectionState = "untested" | "testing" | "ok" | "error";
 
+/** Native-control keys whose change restyles or repaints the status-bar player. */
+const STATUS_BAR_KEYS = new Set<string>([
+	"showStatusBarPlayer",
+	"showStatusBarTransport",
+	"showStatusBarServers",
+	"statusBarScale",
+	"statusBarExtraRows",
+	"showQueueButton",
+	"showLyricsButton",
+]);
+
 /** Native-control keys whose change must repaint open Now Playing views. */
 const VIEW_REFRESH_KEYS = new Set<string>([
 	"nowPlayingView",
 	"radioVisualization",
 	"lyricsAutoSize",
 	"lyricsAlign",
+	"volumeControl",
+	"showRandomButton",
+	"showRepeatButton",
+	"showShuffleButton",
+	"showFavoriteButton",
+	"showPlaylistButton",
+	"showStationButton",
+	"showShareButton",
+	"showNavidromeButton",
+	"showDownloadButton",
+	"showNewWindowButton",
+	"showQueueButton",
+	"showLyricsButton",
+	"repeatShuffleInTransport",
+	"showRating",
+	"showArtOverlays",
+	"showRatingButton",
 ]);
 
 export class StereoSettingTab extends PluginSettingTab {
@@ -149,9 +573,11 @@ export class StereoSettingTab extends PluginSettingTab {
 	private connectionState: ConnectionState = "untested";
 	private connectionMessage = "Not tested yet.";
 	private statusEl: HTMLElement | null = null;
-	private autoTestTimer: number | null = null;
 	/** Set while the lyrics preview row is mounted; restyles it in place. */
 	private applyLyricsPreview: (() => void) | null = null;
+	/** Keys changed since the last debounced commit; a slider drag adds many. */
+	private pendingKeys = new Set<string>();
+	private commitTimer: number | null = null;
 
 	constructor(app: App, plugin: StereoPlugin) {
 		super(app, plugin);
@@ -167,25 +593,19 @@ export class StereoSettingTab extends PluginSettingTab {
 				heading: "Server",
 				items: [
 					{
-						name: "Server URL",
-						desc: "Address of your Navidrome or Subsonic-compatible server.",
-						render: (setting) =>
-							this.renderConnectionField(setting, "serverUrl", "https://music.example.com"),
-					},
-					{
-						name: "Username",
-						desc: "The account used to sign in.",
-						render: (setting) => this.renderConnectionField(setting, "username"),
-					},
-					{
-						name: "Password",
-						desc: "Stored in plain text in this plugin's data file inside your vault.",
-						render: (setting) => this.renderPassword(setting),
+						name: "",
+						searchable: false,
+						render: (setting) => this.renderServers(setting),
 					},
 					{
 						name: "Connection status",
 						searchable: false,
 						render: (setting) => this.renderStatus(setting),
+					},
+					{
+						name: "Prefer WAN for browser links",
+						desc: "Open Navidrome links with the WAN address. Turn off to prefer the LAN address instead.",
+						control: { type: "toggle", key: "preferWanForBrowser" },
 					},
 				],
 			},
@@ -196,20 +616,45 @@ export class StereoSettingTab extends PluginSettingTab {
 					{
 						name: "Track click action",
 						desc: "What clicking a track does. Right-click always offers every action.",
-						render: (setting) =>
-							this.segmented(
-								setting,
-								[
-									{ value: "play", label: "Play" },
-									{ value: "addToQueue", label: "Queue" },
-									{ value: "none", label: "Nothing" },
-								],
-								() => this.plugin.settings.trackClickAction,
-								async (value) => {
-									this.plugin.settings.trackClickAction = value;
-									await this.plugin.saveSettings();
-								}
+						control: {
+							type: "dropdown",
+							key: "trackClickAction",
+							options: {
+								play: "Play",
+								addToQueue: "Queue",
+								none: "Nothing",
+							},
+						},
+					},
+				],
+			},
+			{
+				type: "group",
+				heading: "Sharing",
+				items: [
+					{
+						name: "Share links",
+						desc: "Show Share actions in context menus and the share-link manager. Share URL and WAN/LAN addresses are configured per server.",
+						control: { type: "toggle", key: "sharingEnabled" },
+					},
+					{
+						name: "Default link lifetime",
+						desc: "Preselected lifetime when creating a share link.",
+						control: {
+							type: "dropdown",
+							key: "shareDefaultTtl",
+							options: Object.fromEntries(
+								SHARE_TTL_PRESETS.map((preset) => [
+									preset.value,
+									preset.label,
+								])
 							),
+						},
+					},
+					{
+						name: "Allow downloads by default",
+						desc: "Initial state of the Allow downloads checkbox in the share dialog.",
+						control: { type: "toggle", key: "shareDownloadsByDefault" },
 					},
 				],
 			},
@@ -223,18 +668,152 @@ export class StereoSettingTab extends PluginSettingTab {
 						control: { type: "toggle", key: "scrobbleEnabled" },
 					},
 					{
-						name: "Station batch size",
-						desc: "Tracks added per station batch, including each More press.",
-						render: (setting) =>
-							this.stepper(
-								setting,
-								{ min: 10, max: 50, step: 5 },
-								() => this.plugin.settings.stationBatchSize,
-								async (value) => {
-									this.plugin.settings.stationBatchSize = value;
-									await this.plugin.saveSettings();
-								}
+						name: "Seek step",
+						desc: "Seconds the elapsed and remaining time labels skip when clicked. The mouse wheel over the seek bar always moves 5 seconds.",
+						control: {
+							type: "slider",
+							key: "seekStep",
+							min: 1,
+							max: 60,
+							step: 1,
+							displayFormat: (value) => `${value}s`,
+						},
+					},
+					{
+						name: "Mix batch size",
+						desc: "Tracks added per mix batch, including each More press.",
+						control: {
+							type: "slider",
+							key: "stationBatchSize",
+							min: 10,
+							max: 50,
+							step: 5,
+						},
+					},
+				],
+			},
+			{
+				type: "group",
+				heading: "History",
+				items: [
+					{
+						name: "Keep history and queue across servers",
+						desc: "Keep the play history and the current queue when you switch to another server or edit the connection. Tracks that no longer exist on the active server are marked in the queue.",
+						control: { type: "toggle", key: "keepPlaybackAcrossServers" },
+					},
+				],
+			},
+			{
+				// One row per extras button, in display order: the toggle turns a
+				// button on or off, the handle added by the framework moves it.
+				// Rows are never hidden by their own toggle — that would make the
+				// drag indices drift away from `extrasOrder`.
+				type: "list",
+				heading: "Player buttons",
+				items: this.extrasItems(),
+				onReorder: (from, to) => this.moveExtraButton(from, to),
+			},
+			{
+				type: "group",
+				heading: "Transport",
+				items: [
+					{
+						name: "Repeat and shuffle in transport row",
+						desc: "Place repeat to the left of Previous and shuffle to the right of Next, using the transport button size. When off, both stay in the extras row.",
+						control: { type: "toggle", key: "repeatShuffleInTransport" },
+					},
+				],
+			},
+			{
+				type: "group",
+				heading: "Workspace",
+				items: [
+					{
+						name: "Restore open players",
+						desc: "Reopen every Stereo pane that was open in the left or right sidebar when the plugin was disabled. Obsidian already restores the layout after a normal app restart.",
+						control: { type: "toggle", key: "restoreOpenViews" },
+					},
+					{
+						name: "Status bar player",
+						desc: "Show the play/pause icon in Obsidian's status bar. Right-click it for a mini player.",
+						control: { type: "toggle", key: "showStatusBarPlayer" },
+					},
+					{
+						name: "Status bar transport controls",
+						desc: "Show previous, play/pause, and next together in the status bar. When off, only the play/pause button is shown.",
+						control: { type: "toggle", key: "showStatusBarTransport" },
+					},
+					{
+						name: "Status bar servers",
+						desc: "Show the server switcher at the bottom of the status-bar mini player.",
+						control: { type: "toggle", key: "showStatusBarServers" },
+					},
+					{
+						name: "Status bar player scale",
+						desc: "Scale the status-bar mini player and all of its content. 100% is the default.",
+						control: {
+							type: "slider",
+							key: "statusBarScale",
+							min: 50,
+							max: 200,
+							step: 5,
+							displayFormat: (value) => `${value}%`,
+						},
+					},
+					{
+						name: "Queue and lyrics rows",
+						desc: "How many rows the status-bar queue and lyrics show before scrolling. The mini player grows upward by this many rows.",
+						control: {
+							type: "slider",
+							key: "statusBarExtraRows",
+							min: 3,
+							max: 20,
+							step: 1,
+						},
+					},
+				],
+			},
+			{
+				type: "group",
+				heading: "Appearance",
+				items: [
+					{
+						name: "Pane background",
+						desc: "Colour behind the Stereo pane. Follow the theme keeps whatever Obsidian paints there, which depends on where the pane sits. The status-bar mini player always uses the sidebar colour.",
+						control: {
+							type: "dropdown",
+							key: "paneBackground",
+							options: Object.fromEntries(
+								PANE_BACKGROUNDS.map((opt) => [opt.value, opt.label])
 							),
+						},
+					},
+					{
+						name: "Custom pane background",
+						desc: "Used when the pane background is set to Custom colour.",
+						visible: () =>
+							this.plugin.settings.paneBackground === "custom",
+						control: {
+							type: "color",
+							key: "paneBackgroundCustom",
+							defaultValue: DEFAULT_SETTINGS.paneBackgroundCustom,
+						},
+					},
+				],
+			},
+			{
+				type: "group",
+				heading: "Ratings",
+				items: [
+					{
+						name: "Star ratings in lists",
+						desc: "Show the current rating on each track's heart. Hover the heart to pick 1–5; clicking it only toggles favorite.",
+						control: { type: "toggle", key: "showRating" },
+					},
+					{
+						name: "Cover overlays",
+						desc: "Show rating and favorite icons at the bottom corners of the album-art box. Works with every cover and visualizer mode.",
+						control: { type: "toggle", key: "showArtOverlays" },
 					},
 				],
 			},
@@ -264,6 +843,11 @@ export class StereoSettingTab extends PluginSettingTab {
 							),
 						},
 					},
+					{
+						name: "Contextual copy buttons",
+						desc: "Show copy actions in right-click menus for track details, lyrics, queue entries, and cover art.",
+						control: { type: "toggle", key: "contextualCopyButtons" },
+					},
 				],
 			},
 			{
@@ -283,18 +867,15 @@ export class StereoSettingTab extends PluginSettingTab {
 					{
 						name: "Font size",
 						desc: "Size of the lyrics text, in pixels. Used when auto-adjust is off.",
-						render: (setting) =>
-							this.stepper(
-								setting,
-								{ min: 12, max: 28, step: 1 },
-								() => this.plugin.settings.lyricsFontSize,
-								async (value) => {
-									this.plugin.settings.lyricsFontSize = value;
-									await this.plugin.saveSettings();
-									this.plugin.refreshNowPlayingViews();
-									this.applyLyricsPreview?.();
-								}
-							),
+						control: {
+							type: "slider",
+							key: "lyricsFontSize",
+							min: 12,
+							max: 28,
+							step: 1,
+							displayFormat: (value) => `${value} px`,
+							disabled: () => this.plugin.settings.lyricsAutoSize,
+						},
 					},
 					{
 						name: "Font",
@@ -322,6 +903,11 @@ export class StereoSettingTab extends PluginSettingTab {
 				heading: "Search",
 				items: [
 					{
+						name: "Highlight external content",
+						desc: "Mark albums, artists, and tracks from octo-fiesta streaming providers with an External badge, a shaded 10% cover frame, and a matching cross over the cover.",
+						control: { type: "toggle", key: "highlightExternal" },
+					},
+					{
 						name: "Search speed",
 						desc: "How quickly results appear after you stop typing.",
 						control: {
@@ -335,21 +921,71 @@ export class StereoSettingTab extends PluginSettingTab {
 					{
 						name: "Artists",
 						desc: "Search results shown for this group.",
-						render: (setting) => this.countStepper(setting, "searchArtistCount"),
+						control: {
+							type: "slider",
+							key: "searchArtistCount",
+							min: 1,
+							max: 20,
+							step: 1,
+						},
 					},
 					{
 						name: "Albums",
 						desc: "Search results shown for this group.",
-						render: (setting) => this.countStepper(setting, "searchAlbumCount"),
+						control: {
+							type: "slider",
+							key: "searchAlbumCount",
+							min: 1,
+							max: 20,
+							step: 1,
+						},
 					},
 					{
 						name: "Tracks",
 						desc: "Search results shown for this group.",
-						render: (setting) => this.countStepper(setting, "searchSongCount"),
+						control: {
+							type: "slider",
+							key: "searchSongCount",
+							min: 1,
+							max: 20,
+							step: 1,
+						},
 					},
 				],
 			},
 		];
+	}
+
+	/** The extras buttons as setting rows, in the order the player shows them. */
+	private extrasItems(): SettingGroupItem[] {
+		const items: SettingGroupItem[] = [];
+		for (const id of normalizeExtrasOrder(this.plugin.settings.extrasOrder)) {
+			const button = EXTRA_BUTTONS.find((candidate) => candidate.id === id);
+			if (!button) continue;
+			items.push({
+				name: button.name,
+				desc: button.desc,
+				control: { type: "toggle", key: button.key },
+			});
+		}
+		return items;
+	}
+
+	/**
+	 * Persist a reorder of the extras buttons and repaint the players. The
+	 * framework has already moved the row, so the tab is not re-rendered: doing
+	 * that here would throw away the drag state and the focused handle.
+	 */
+	private moveExtraButton(from: number, to: number): void {
+		const order = normalizeExtrasOrder(this.plugin.settings.extrasOrder);
+		const target = Math.min(Math.max(to, 0), order.length - 1);
+		if (from === target || order[from] === undefined) return;
+		const [moved] = order.splice(from, 1);
+		if (moved === undefined) return;
+		order.splice(target, 0, moved);
+		this.plugin.settings.extrasOrder = order;
+		this.plugin.applyExtrasOrderSetting();
+		void this.plugin.saveSettings();
 	}
 
 	getControlValue(key: string): unknown {
@@ -363,71 +999,184 @@ export class StereoSettingTab extends PluginSettingTab {
 	async setControlValue(key: string, value: unknown): Promise<void> {
 		if (key === "searchDebounceMs") value = Number(value);
 		(this.plugin.settings as unknown as Record<string, unknown>)[key] = value;
-		await this.plugin.saveSettings();
-		if (VIEW_REFRESH_KEYS.has(key)) this.plugin.refreshNowPlayingViews();
-		if (key === "lyricsAlign") this.applyLyricsPreview?.();
+		if (key === "volumeControl") this.plugin.applyVolumeControlSetting();
+		if (key === "sharingEnabled") this.plugin.syncShareUi();
+		if (key === "highlightExternal") this.plugin.applyExternalHighlightSetting();
+		if (key === "paneBackground" || key === "paneBackgroundCustom") {
+			this.plugin.applyPaneBackgroundSetting();
+		}
+		if (key === "lyricsAlign" || key === "lyricsFontSize") {
+			this.applyLyricsPreview?.();
+		}
+		this.scheduleCommit(key);
+	}
+
+	/**
+	 * A slider fires on every step of a drag, so persisting and repainting wait
+	 * until the drag pauses instead of running dozens of times per second.
+	 */
+	private scheduleCommit(key: string): void {
+		this.pendingKeys.add(key);
+		if (this.commitTimer !== null) window.clearTimeout(this.commitTimer);
+		this.commitTimer = window.setTimeout(() => {
+			this.commitTimer = null;
+			this.flushPendingCommit();
+		}, 150);
+	}
+
+	/**
+	 * Apply and persist the keys collected during a debounced edit. Runs from
+	 * the timer and when the tab is hidden so leaving settings keeps the change.
+	 */
+	private flushPendingCommit(): void {
+		const keys = [...this.pendingKeys];
+		this.pendingKeys.clear();
+		if (keys.length === 0) return;
+		if (keys.some((pending) => STATUS_BAR_KEYS.has(pending))) {
+			this.plugin.applyStatusBarSetting();
+		}
+		if (
+			keys.some(
+				(pending) =>
+					VIEW_REFRESH_KEYS.has(pending) || pending === "lyricsFontSize"
+			)
+		) {
+			this.plugin.refreshNowPlayingViews();
+		}
+		void this.plugin.saveSettings();
+	}
+
+	/** Drop a pending debounce without saving; called when the plugin unloads. */
+	cancelPendingCommit(): void {
+		if (this.commitTimer !== null) {
+			window.clearTimeout(this.commitTimer);
+			this.commitTimer = null;
+		}
+		this.pendingKeys.clear();
 	}
 
 	hide(): void {
-		if (this.autoTestTimer !== null) {
-			window.clearTimeout(this.autoTestTimer);
-			this.autoTestTimer = null;
+		if (this.commitTimer !== null) {
+			window.clearTimeout(this.commitTimer);
+			this.commitTimer = null;
 		}
-		// Closing settings with a connection field still focused ends the edit too.
-		void this.plugin.commitConnection();
+		this.flushPendingCommit();
+		super.hide();
 	}
 
 	// ------------------------------------------------------------------
 	// Connection
 
-	/** Server URL and username save as typed, but the account switch (which
-	 * clears the old account's history and queue) waits until the field is left. */
-	private renderConnectionField(
-		setting: Setting,
-		key: "serverUrl" | "username",
-		placeholder = ""
-	): void {
-		setting.addText((text) => {
-			text
-				.setPlaceholder(placeholder)
-				.setValue(this.plugin.settings[key])
-				.onChange(async (value) => {
-					this.plugin.settings[key] = value.trim();
-					await this.plugin.saveSettings();
-					this.queueAutoTest();
-				});
-			text.inputEl.addEventListener("blur", () => {
-				void this.plugin.commitConnection();
+	private renderServers(setting: Setting): void {
+		setting.settingEl.empty();
+		setting.settingEl.addClass("stereo-settings-servers");
+		const list = setting.settingEl.createDiv({ cls: "stereo-server-list" });
+		const servers = this.plugin.settings.servers;
+
+		if (servers.length === 0) {
+			list.createDiv({
+				cls: "stereo-share-status",
+				text: "No servers yet. Add one to get started.",
 			});
+		} else {
+			for (const server of servers) this.serverRow(list, server);
+		}
+
+		const add = setting.settingEl.createEl("button", {
+			cls: "stereo-server-add",
+			text: "Add server…",
+		});
+		add.addEventListener("click", () => this.editServer(null));
+	}
+
+	private serverRow(parent: HTMLElement, server: ServerConfig): void {
+		const active = server.id === this.plugin.settings.activeServerId;
+		const row = parent.createDiv({ cls: "stereo-server-row" });
+		if (active) row.addClass("stereo-server-row-active");
+
+		const radio = row.createEl("input", {
+			cls: "stereo-server-radio",
+			attr: {
+				type: "radio",
+				name: "stereo-active-server",
+				"aria-label": `Use ${serverLabel(server)}`,
+			},
+		});
+		radio.checked = active;
+		radio.addEventListener("change", () => {
+			if (!radio.checked) return;
+			void this.selectServer(server);
+		});
+
+		const info = row.createDiv({ cls: "stereo-server-row-main" });
+		const title = info.createDiv({ cls: "stereo-server-row-title" });
+		title.setText(serverLabel(server));
+		const meta = info.createDiv({ cls: "stereo-server-row-meta" });
+		meta.setText(
+			[
+				server.wanUrl ? `WAN: ${server.wanUrl}` : "",
+				server.lanUrl ? `LAN: ${server.lanUrl}` : "",
+				server.shareBaseUrl
+					? `Share: ${server.shareBaseUrl}`
+					: "Share: WAN",
+				server.username ? `User: ${server.username}` : "",
+				connectionModeLabel(server.connectionMode),
+			]
+				.filter(Boolean)
+				.join(" · ")
+		);
+
+		const actions = row.createDiv({ cls: "stereo-server-row-actions" });
+		this.serverActionIcon(actions, "pencil", "Edit server", () => {
+			this.editServer(server);
+		});
+		this.serverActionIcon(actions, "trash-2", "Delete server", () => {
+			new ConfirmModal(
+				this.app,
+				"Delete server",
+				`Delete "${serverLabel(server)}" from Stereo?`,
+				"Delete",
+				() => {
+					void this.plugin.deleteServer(server.id).then(() => {
+						this.display();
+						void this.testConnection();
+					});
+				}
+			).open();
 		});
 	}
 
-	/** Masked text field with an eye toggle; the declarative controls have no
-	 * password type, so this row stays imperative. */
-	private renderPassword(setting: Setting): void {
-		setting
-			.addText((text) => {
-				text.inputEl.type = "password";
-				text.setValue(this.plugin.settings.password).onChange(
-					async (value) => {
-						this.plugin.settings.password = value;
-						await this.plugin.saveSettings();
-						this.queueAutoTest();
-					}
-				);
-			})
-			.addExtraButton((button) => {
-				button.setIcon("eye").setTooltip("Show password");
-				button.onClick(() => {
-					const input =
-						button.extraSettingsEl.parentElement?.querySelector("input");
-					if (!input) return;
-					const reveal = input.type === "password";
-					input.type = reveal ? "text" : "password";
-					button.setIcon(reveal ? "eye-off" : "eye");
-					button.setTooltip(reveal ? "Hide password" : "Show password");
-				});
+	private serverActionIcon(
+		parent: HTMLElement,
+		icon: string,
+		label: string,
+		onClick: () => void
+	): void {
+		const button = parent.createEl("button", {
+			cls: "stereo-button clickable-icon",
+			attr: { "aria-label": label, title: label },
+		});
+		setIcon(button, icon);
+		button.addEventListener("click", onClick);
+	}
+
+	private async selectServer(server: ServerConfig): Promise<void> {
+		await this.plugin.setActiveServer(server.id);
+		this.connectionState = "untested";
+		this.connectionMessage = "Not tested yet.";
+		this.display();
+		void this.testConnection();
+	}
+
+	private editServer(server: ServerConfig | null): void {
+		new ServerEditModal(this.app, this.plugin, server, (next) => {
+			void this.plugin.upsertServer(next).then(() => {
+				this.connectionState = "untested";
+				this.connectionMessage = "Not tested yet.";
+				this.display();
+				void this.testConnection();
 			});
+		}).open();
 	}
 
 	/** Live status dot + message + retest, in place of a normal setting row. */
@@ -470,29 +1219,17 @@ export class StereoSettingTab extends PluginSettingTab {
 	}
 
 	private hasCredentials(): boolean {
-		const { serverUrl, username, password } = this.plugin.settings;
-		return !!(serverUrl && username && password);
-	}
-
-	/** Re-test shortly after the user stops editing credentials. */
-	private queueAutoTest(): void {
-		this.connectionState = "untested";
-		this.connectionMessage = "Not tested yet.";
-		this.updateStatusUi();
-		if (this.autoTestTimer !== null) window.clearTimeout(this.autoTestTimer);
-		if (!this.hasCredentials()) return;
-		this.autoTestTimer = window.setTimeout(() => {
-			this.autoTestTimer = null;
-			void this.testConnection();
-		}, 900);
+		const server = activeServer(this.plugin.settings);
+		return !!(server?.username && server.password && serverApiUrl(server));
 	}
 
 	private async testConnection(): Promise<void> {
 		if (this.connectionState === "testing") return;
-		if (!this.hasCredentials()) {
+		const server = activeServer(this.plugin.settings);
+		if (!server || !this.hasCredentials()) {
 			this.connectionState = "error";
 			this.connectionMessage =
-				"Fill in the server URL, username, and password first.";
+				"Configure a server URL, username, and password first.";
 			this.updateStatusUi();
 			return;
 		}
@@ -503,14 +1240,17 @@ export class StereoSettingTab extends PluginSettingTab {
 
 		try {
 			const info = await this.plugin.client.ping();
-			const server = describeServer(info);
+			const name = describeServer(info);
+			const via = this.plugin.connection.activeKind();
 			this.connectionState = "ok";
-			this.connectionMessage = `Connected to ${server} as ${this.plugin.settings.username}.`;
+			this.connectionMessage = `Connected to ${name} as ${server.username}${
+				via ? ` via ${via.toUpperCase()}` : ""
+			}.`;
 		} catch (error) {
 			this.connectionState = "error";
 			this.connectionMessage = describeConnectionError(
 				error,
-				this.plugin.settings.serverUrl
+				serverApiUrl(server)
 			);
 		}
 		this.updateStatusUi();
@@ -568,94 +1308,6 @@ export class StereoSettingTab extends PluginSettingTab {
 		return () => {
 			if (this.applyLyricsPreview === apply) this.applyLyricsPreview = null;
 		};
-	}
-
-	// ------------------------------------------------------------------
-	// Search
-
-	private countStepper(
-		setting: Setting,
-		key: "searchArtistCount" | "searchAlbumCount" | "searchSongCount"
-	): void {
-		this.stepper(
-			setting,
-			{ min: 1, max: 20, step: 1 },
-			() => this.plugin.settings[key],
-			async (value) => {
-				this.plugin.settings[key] = value;
-				await this.plugin.saveSettings();
-			}
-		);
-	}
-
-	// ------------------------------------------------------------------
-	// Controls
-
-	/** Connected buttons showing every choice at once; one is always active. */
-	private segmented<T extends string>(
-		setting: Setting,
-		options: ReadonlyArray<{ value: T; label: string }>,
-		get: () => T,
-		set: (value: T) => Promise<void>
-	): void {
-		const group = setting.controlEl.createDiv({ cls: "stereo-segmented" });
-		const buttons = new Map<T, HTMLButtonElement>();
-		const refresh = (): void => {
-			const active = get();
-			for (const [value, button] of buttons) {
-				button.toggleClass("stereo-segmented-active", value === active);
-			}
-		};
-		for (const { value, label } of options) {
-			const button = group.createEl("button", {
-				cls: "stereo-segmented-option",
-				text: label,
-			});
-			button.addEventListener("click", () => {
-				void set(value).then(refresh);
-			});
-			buttons.set(value, button);
-		}
-		refresh();
-	}
-
-	/** Number field with −/+ buttons; typed values are clamped to the range. */
-	private stepper(
-		setting: Setting,
-		range: { min: number; max: number; step: number },
-		get: () => number,
-		set: (value: number) => Promise<void>
-	): void {
-		const group = setting.controlEl.createDiv({ cls: "stereo-stepper" });
-
-		const minus = group.createEl("button", { cls: "stereo-stepper-button" });
-		setIcon(minus, "minus");
-		const input = group.createEl("input", {
-			cls: "stereo-stepper-input",
-			attr: { type: "number", min: range.min, max: range.max },
-		});
-		input.value = String(get());
-		const plus = group.createEl("button", { cls: "stereo-stepper-button" });
-		setIcon(plus, "plus");
-
-		const apply = (raw: number): void => {
-			const value = Math.min(
-				range.max,
-				Math.max(range.min, Math.round(raw / range.step) * range.step)
-			);
-			input.value = String(value);
-			minus.disabled = value <= range.min;
-			plus.disabled = value >= range.max;
-			if (value !== get()) void set(value);
-		};
-
-		minus.addEventListener("click", () => apply(get() - range.step));
-		plus.addEventListener("click", () => apply(get() + range.step));
-		input.addEventListener("change", () => {
-			const raw = Number(input.value);
-			apply(Number.isFinite(raw) ? raw : get());
-		});
-		apply(get());
 	}
 }
 

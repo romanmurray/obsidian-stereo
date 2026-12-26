@@ -3,11 +3,21 @@ import type { HistoryEntry } from "./history";
 import {
 	ConfirmModal,
 	PlaylistNameModal,
-	PlaylistPickerModal,
 	RadioStationModal,
 } from "./modals";
+import { isExternalId } from "./external";
+import { createSongHeart } from "./favorite-button";
+import { albumDateValue, albumLabelFor, songMeta } from "./metadata";
 import { SubsonicError } from "./subsonic";
 import type StereoPlugin from "./main";
+import type { AlbumSort, TrackSort } from "./settings";
+import type { QueueOrigin } from "./player";
+import {
+	shareTargetForAlbum,
+	shareTargetForArtist,
+	shareTargetForPlaylist,
+	shareTargetForSong,
+} from "./share";
 import type {
 	Album,
 	Artist,
@@ -17,7 +27,7 @@ import type {
 	Song,
 } from "./subsonic";
 
-type SubTab = "albums" | "artists" | "playlists" | "radio";
+type SubTab = "albums" | "tracks" | "artists" | "playlists" | "radio";
 
 type Page =
 	| { kind: "root" }
@@ -29,12 +39,192 @@ type Page =
 
 const SUB_TABS: { id: SubTab; label: string }[] = [
 	{ id: "albums", label: "Albums" },
+	{ id: "tracks", label: "Tracks" },
 	{ id: "artists", label: "Artists" },
 	{ id: "playlists", label: "Playlists" },
 	{ id: "radio", label: "Radio" },
 ];
 
 const ALBUM_PAGE_SIZE = 100;
+const ALBUM_FETCH_SIZE = 500;
+
+const ALBUM_SORTS: { value: AlbumSort; label: string }[] = [
+	{ value: "alphabeticalByName", label: "Name" },
+	{ value: "alphabeticalByArtist", label: "Artist" },
+	{ value: "newest", label: "Newest (added)" },
+	{ value: "releaseDate", label: "Release date (newest)" },
+	{ value: "rating", label: "Rating" },
+	{ value: "favorites", label: "Favorites" },
+	{ value: "recent", label: "Recently played" },
+	{ value: "frequent", label: "Most played" },
+	{ value: "random", label: "Random" },
+];
+
+const ARTIST_ALBUM_SORTS = ALBUM_SORTS.filter((option) =>
+	[
+		"alphabeticalByName",
+		"alphabeticalByArtist",
+		"releaseDate",
+		"rating",
+		"favorites",
+		"random",
+	].includes(option.value)
+);
+
+function albumSortOf(value: AlbumSort): AlbumSort {
+	if ((value as string) === "releaseYear") return "releaseDate";
+	return ALBUM_SORTS.some((option) => option.value === value)
+		? value
+		: "alphabeticalByName";
+}
+
+function artistAlbumSortOf(value: AlbumSort): AlbumSort {
+	if ((value as string) === "releaseYear") return "releaseDate";
+	return ARTIST_ALBUM_SORTS.some((option) => option.value === value)
+		? value
+		: "releaseDate";
+}
+
+const TRACK_PAGE_SIZE = 250;
+const TRACK_FETCH_SIZE = 500;
+
+const HISTORY_PAGE_SIZE = 250;
+
+const TRACK_SORTS: { value: TrackSort; label: string }[] = [
+	{ value: "title", label: "Title" },
+	{ value: "artist", label: "Artist" },
+	{ value: "album", label: "Album" },
+	{ value: "newest", label: "Newest (added)" },
+	{ value: "oldest", label: "Oldest (added)" },
+	{ value: "releaseYear", label: "Release year (newest)" },
+	{ value: "releaseYearOldest", label: "Release year (oldest)" },
+	{ value: "rating", label: "Rating" },
+	{ value: "favorites", label: "Favorites" },
+	{ value: "plays", label: "Play count" },
+	{ value: "random", label: "Random" },
+];
+
+function trackSortOf(value: TrackSort): TrackSort {
+	return TRACK_SORTS.some((option) => option.value === value)
+		? value
+		: "title";
+}
+
+function sortTracks(tracks: Song[], sort: TrackSort): Song[] {
+	const list = [...tracks];
+	switch (sort) {
+		case "artist":
+			return list.sort(
+				(first, second) =>
+					(first.artist ?? "").localeCompare(second.artist ?? "") ||
+					(first.album ?? "").localeCompare(second.album ?? "") ||
+					first.title.localeCompare(second.title)
+			);
+		case "album":
+			return list.sort(
+				(first, second) =>
+					(first.album ?? "").localeCompare(second.album ?? "") ||
+					(first.track ?? 0) - (second.track ?? 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "newest":
+			return list.sort(
+				(first, second) =>
+					createdTimestamp(second.created) -
+						createdTimestamp(first.created) ||
+					first.title.localeCompare(second.title)
+			);
+		case "oldest":
+			return list.sort(
+				(first, second) =>
+					createdTimestamp(first.created) -
+						createdTimestamp(second.created) ||
+					first.title.localeCompare(second.title)
+			);
+		case "releaseYear":
+			return list.sort(
+				(first, second) =>
+					(second.year ?? 0) - (first.year ?? 0) ||
+					(first.album ?? "").localeCompare(second.album ?? "") ||
+					(first.track ?? 0) - (second.track ?? 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "releaseYearOldest":
+			return list.sort(
+				(first, second) =>
+					(first.year ?? 0) - (second.year ?? 0) ||
+					(first.album ?? "").localeCompare(second.album ?? "") ||
+					(first.track ?? 0) - (second.track ?? 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "rating":
+			return list.sort(
+				(first, second) =>
+					(second.userRating ?? 0) - (first.userRating ?? 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "favorites":
+			return list.sort(
+				(first, second) =>
+					(second.starred ? 1 : 0) - (first.starred ? 1 : 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "plays":
+			return list.sort(
+				(first, second) =>
+					(second.playCount ?? 0) - (first.playCount ?? 0) ||
+					first.title.localeCompare(second.title)
+			);
+		case "random":
+			return list.sort(() => Math.random() - 0.5);
+		default:
+			return list.sort((first, second) =>
+				first.title.localeCompare(second.title)
+			);
+	}
+}
+
+function byReleaseDate(first: Album, second: Album): number {
+	const firstDate = albumDateValue(first);
+	const secondDate = albumDateValue(second);
+	if (firstDate !== secondDate) return secondDate - firstDate;
+	return first.name.localeCompare(second.name);
+}
+
+function sortAlbums(albums: Album[], sort: AlbumSort): Album[] {
+	const list = [...albums];
+	switch (sort) {
+		case "alphabeticalByArtist":
+			return list.sort(
+				(first, second) =>
+					(first.artist ?? "").localeCompare(second.artist ?? "") ||
+					first.name.localeCompare(second.name)
+			);
+		case "releaseDate":
+		case "newest":
+		case "recent":
+		case "frequent":
+			return list.sort(byReleaseDate);
+		case "rating":
+			return list.sort(
+				(first, second) =>
+					(second.userRating ?? 0) - (first.userRating ?? 0) ||
+					first.name.localeCompare(second.name)
+			);
+		case "favorites":
+			return list.sort(
+				(first, second) =>
+					(second.starred ? 1 : 0) - (first.starred ? 1 : 0) ||
+					first.name.localeCompare(second.name)
+			);
+		case "random":
+			return list.sort(() => Math.random() - 0.5);
+		default:
+			return list.sort((first, second) =>
+				first.name.localeCompare(second.name)
+			);
+	}
+}
 
 /**
  * Library tab: sub-tabs (Albums / Artists / Playlists / Radio), drill-in
@@ -47,22 +237,38 @@ export class LibraryPane extends Component {
 	private renderedHistory: readonly HistoryEntry[] = [];
 	private plugin: StereoPlugin;
 	private subTabButtons = {} as Record<SubTab, HTMLButtonElement>;
+	/** Album sort picker; shown on the Albums root and artist pages. */
+	private albumSortButton!: HTMLButtonElement;
+	/** Track sort picker; only shown on the Tracks root. */
+	private trackSortButton!: HTMLButtonElement;
 	/** "+" in the sub-tab bar; only shown on the Radio sub-tab. */
 	private addStationButton!: HTMLButtonElement;
 	/** Heart in the sub-tab bar; accent-highlighted while Favorites is open. */
 	private favoritesButton!: HTMLButtonElement;
+	/** Link icon in the sub-tab bar; opens the share manager. */
+	private shareButton!: HTMLButtonElement;
 	private bodyEl: HTMLElement;
 	private contentEl: HTMLElement;
 	/** Alphabet rail overlaying the artists list; exists only on that page. */
 	private scrubEl: HTMLElement | null = null;
 	private activeSubTab: SubTab = "albums";
 	private stack: Page[] = [{ kind: "root" }];
+	/** Row currently marked as the playing song (kept across re-renders). */
+	private highlightedSongId: string | null = null;
+	private highlightedRow: HTMLElement | null = null;
+	/** False after a list rebuild, so the next sync rescans the new rows. */
+	private highlightScanned = false;
+	/** Set by an external album jump so the playing row is brought into view. */
+	private pendingScrollToCurrent = false;
 	/** Bumped per render; async loaders bail if a newer render started. */
 	private loadToken = 0;
 
 	// Root-list caches so sub-tab flips don't refetch. Refresh clears them.
 	private albums: Album[] | null = null;
 	private albumsExhausted = false;
+	private tracks: Song[] | null = null;
+	private tracksVisible = TRACK_PAGE_SIZE;
+	private historyVisible = HISTORY_PAGE_SIZE;
 	private artistIndexes: ArtistIndex[] | null = null;
 	private playlists: Playlist[] | null = null;
 	private stations: RadioStation[] | null = null;
@@ -83,6 +289,22 @@ export class LibraryPane extends Component {
 			});
 			this.subTabButtons[id] = button;
 		}
+		this.albumSortButton = subTabBar.createEl("button", {
+			cls: "stereo-button clickable-icon stereo-subtab-sort",
+			attr: { "aria-label": "Sort albums", title: "Sort albums" },
+		});
+		setIcon(this.albumSortButton, "arrow-up-down");
+		this.registerDomEvent(this.albumSortButton, "click", (event) => {
+			this.showAlbumSortMenu(event);
+		});
+		this.trackSortButton = subTabBar.createEl("button", {
+			cls: "stereo-button clickable-icon stereo-subtab-sort",
+			attr: { "aria-label": "Sort tracks", title: "Sort tracks" },
+		});
+		setIcon(this.trackSortButton, "arrow-up-down");
+		this.registerDomEvent(this.trackSortButton, "click", (event) => {
+			this.showTrackSortMenu(event);
+		});
 		this.favoritesButton = subTabBar.createEl("button", {
 			cls: "stereo-button clickable-icon stereo-subtab-refresh",
 			attr: { "aria-label": "Favorites" },
@@ -97,7 +319,18 @@ export class LibraryPane extends Component {
 		});
 		setIcon(this.historyButton, "history");
 		this.registerDomEvent(this.historyButton, "click", () => {
-			if (this.stack[this.stack.length - 1]?.kind !== "history") this.push({ kind: "history" });
+			if (this.stack[this.stack.length - 1]?.kind === "history") return;
+			// Re-entering the page starts the list over from the newest entry.
+			this.historyVisible = HISTORY_PAGE_SIZE;
+			this.push({ kind: "history" });
+		});
+		this.shareButton = subTabBar.createEl("button", {
+			cls: "stereo-button clickable-icon",
+			attr: { "aria-label": "Share links", title: "Share links" },
+		});
+		setIcon(this.shareButton, "link");
+		this.registerDomEvent(this.shareButton, "click", () => {
+			this.plugin.openShares();
 		});
 		this.addStationButton = subTabBar.createEl("button", {
 			cls: "stereo-button clickable-icon stereo-subtab-refresh",
@@ -141,7 +374,29 @@ export class LibraryPane extends Component {
 			if (!entry) return;
 			const menu = new Menu();
 			menu.addItem((item) => item.setTitle("Play again").setIcon("play").onClick(() => { void this.plugin.player.playHistoryEntry(entry); }));
-			menu.addItem((item) => item.setTitle("Add to queue").setIcon("list-plus").onClick(() => { void this.plugin.player.playHistoryEntry(entry, true); }));
+			menu.addItem((item) => item.setTitle("Add to queue").setIcon("list-end").onClick(() => { void this.plugin.player.playHistoryEntry(entry, true); }));
+			const song = entry.song;
+			if (!song.streamUrl) {
+				const albumId = song.albumId;
+				menu.addSeparator();
+				menu.addItem((item) =>
+					item
+						.setTitle("Open album in Navidrome")
+						.setIcon("external-link")
+						.setDisabled(!albumId)
+						.onClick(() => {
+							if (albumId) this.plugin.openNavidromeAlbum(albumId);
+						})
+				);
+				menu.addItem((item) =>
+					item
+						.setTitle("Download track to clipboard")
+						.setIcon("download")
+						.onClick(() => {
+							void this.plugin.downloadTrack(song);
+						})
+				);
+			}
 			menu.showAtMouseEvent(event);
 		});
 		this.registerDomEvent(this.contentEl, "error", (event) => {
@@ -162,7 +417,52 @@ export class LibraryPane extends Component {
 	openAlbum(id: string, name: string): void {
 		this.activeSubTab = "albums";
 		this.stack = [{ kind: "root" }, { kind: "album", id, name }];
+		// External jump (link): bring the playing row into view once loaded.
+		this.pendingScrollToCurrent = true;
 		this.render();
+	}
+
+	/**
+	 * Mark the playing song in the open lists. Cheap once the same row stays
+	 * mounted; `scroll` also brings the row into view (external album jumps).
+	 */
+	syncCurrentSong(scroll = false): void {
+		const id = this.plugin.player.getState().track?.id ?? null;
+		// Fast path: nothing rebuilt since the last scan.
+		if (id === this.highlightedSongId && this.highlightScanned) {
+			if (scroll && this.highlightedRow?.isConnected) {
+				this.scrollRowIntoView(this.highlightedRow);
+			}
+			return;
+		}
+		this.highlightedRow?.removeClass("stereo-list-row-current");
+		this.highlightedRow = null;
+		this.highlightedSongId = id;
+		this.highlightScanned = true;
+		if (!id) return;
+		for (const row of Array.from(
+			this.contentEl.querySelectorAll<HTMLElement>(
+				".stereo-list-row[data-song-id]"
+			)
+		)) {
+			if (row.dataset.songId !== id) continue;
+			row.addClass("stereo-list-row-current");
+			this.highlightedRow = row;
+			if (scroll) this.scrollRowIntoView(row);
+			break;
+		}
+	}
+
+	private consumePendingScrollToCurrent(): void {
+		if (!this.pendingScrollToCurrent) return;
+		this.pendingScrollToCurrent = false;
+		this.syncCurrentSong(true);
+	}
+
+	private scrollRowIntoView(row: HTMLElement): void {
+		const top =
+			row.offsetTop - this.contentEl.clientHeight / 2 + row.offsetHeight / 2;
+		this.contentEl.scrollTo({ top: Math.max(0, top), behavior: "auto" });
 	}
 
 	/** Drop the cached playlist list (e.g. after saving the queue as one). */
@@ -172,6 +472,29 @@ export class LibraryPane extends Component {
 		if (this.activeSubTab === "playlists" && page?.kind === "root") {
 			this.render();
 		}
+	}
+
+	/** Drop cached lists and rebuild after switching servers. */
+	reload(): void {
+		this.albums = null;
+		this.albumsExhausted = false;
+		this.tracks = null;
+		this.tracksVisible = TRACK_PAGE_SIZE;
+		this.artistIndexes = null;
+		this.playlists = null;
+		this.stations = null;
+		this.stack = [{ kind: "root" }];
+		this.render();
+	}
+
+	/** Show or hide share-related controls without rebuilding the pane. */
+	setSharingEnabled(enabled: boolean): void {
+		this.shareButton.toggleClass("stereo-hidden", !enabled);
+		this.contentEl
+			.querySelectorAll<HTMLElement>(".stereo-share-detail")
+			.forEach((button) => {
+				button.toggleClass("stereo-hidden", !enabled);
+			});
 	}
 
 	// --- navigation internals ---
@@ -198,6 +521,10 @@ export class LibraryPane extends Component {
 				this.albums = null;
 				this.albumsExhausted = false;
 				break;
+			case "tracks":
+				this.tracks = null;
+				this.tracksVisible = TRACK_PAGE_SIZE;
+				break;
 			case "artists":
 				this.artistIndexes = null;
 				break;
@@ -211,10 +538,113 @@ export class LibraryPane extends Component {
 		this.render();
 	}
 
+	private showAlbumSortMenu(event: MouseEvent): void {
+		const page = this.stack[this.stack.length - 1];
+		const artistPage = page?.kind === "artist";
+		const options = artistPage ? ARTIST_ALBUM_SORTS : ALBUM_SORTS;
+		const current = artistPage
+			? artistAlbumSortOf(this.plugin.settings.artistAlbumSort)
+			: albumSortOf(this.plugin.settings.albumSort);
+		const menu = new Menu();
+		for (const option of options) {
+			menu.addItem((item) =>
+				item
+					.setTitle(option.label)
+					.setChecked(option.value === current)
+					.onClick(() => {
+						if (artistPage) void this.setArtistAlbumSort(option.value);
+						else void this.setAlbumSort(option.value);
+					})
+			);
+		}
+		menu.showAtMouseEvent(event);
+	}
+
+	private async setAlbumSort(value: AlbumSort): Promise<void> {
+		if (albumSortOf(this.plugin.settings.albumSort) === value) return;
+		this.plugin.settings.albumSort = value;
+		await this.plugin.saveSettings();
+		this.albums = null;
+		this.albumsExhausted = false;
+		const page = this.stack[this.stack.length - 1];
+		if (this.activeSubTab === "albums" && page?.kind === "root") {
+			this.render();
+		}
+	}
+
+	private async setArtistAlbumSort(value: AlbumSort): Promise<void> {
+		if (artistAlbumSortOf(this.plugin.settings.artistAlbumSort) === value) {
+			return;
+		}
+		this.plugin.settings.artistAlbumSort = value;
+		await this.plugin.saveSettings();
+		if (this.stack[this.stack.length - 1]?.kind === "artist") {
+			this.render();
+		}
+	}
+
+	private showTrackSortMenu(event: MouseEvent): void {
+		const current = trackSortOf(this.plugin.settings.trackSort);
+		const menu = new Menu();
+		for (const option of TRACK_SORTS) {
+			menu.addItem((item) =>
+				item
+					.setTitle(option.label)
+					.setChecked(option.value === current)
+					.onClick(() => {
+						void this.setTrackSort(option.value);
+					})
+			);
+		}
+		menu.showAtMouseEvent(event);
+	}
+
+	private async setTrackSort(value: TrackSort): Promise<void> {
+		if (trackSortOf(this.plugin.settings.trackSort) === value) return;
+		this.plugin.settings.trackSort = value;
+		await this.plugin.saveSettings();
+		this.tracksVisible = TRACK_PAGE_SIZE;
+		if (this.activeSubTab === "tracks") this.render();
+	}
+
 	// --- rendering ---
 
 	private render(): void {
 		this.loadToken += 1;
+		const page = this.stack[this.stack.length - 1] ?? { kind: "root" as const };
+		const sortableAlbums =
+			(this.activeSubTab === "albums" && page.kind === "root") ||
+			page.kind === "artist";
+		this.albumSortButton.toggleClass(
+			"stereo-hidden",
+			!sortableAlbums
+		);
+		const artistPage = page.kind === "artist";
+		const sortOptions = artistPage ? ARTIST_ALBUM_SORTS : ALBUM_SORTS;
+		const currentSort = artistPage
+			? artistAlbumSortOf(this.plugin.settings.artistAlbumSort)
+			: albumSortOf(this.plugin.settings.albumSort);
+		const sortLabel =
+			sortOptions.find((option) => option.value === currentSort)?.label ??
+			"Name";
+		this.albumSortButton.setAttribute(
+			"aria-label",
+			`Sort albums: ${sortLabel}`
+		);
+		this.albumSortButton.setAttribute("title", `Sort albums: ${sortLabel}`);
+		const tracksRoot =
+			this.activeSubTab === "tracks" && page.kind === "root";
+		this.trackSortButton.toggleClass("stereo-hidden", !tracksRoot);
+		const trackSortLabel =
+			TRACK_SORTS.find(
+				(option) =>
+					option.value === trackSortOf(this.plugin.settings.trackSort)
+			)?.label ?? "Title";
+		this.trackSortButton.setAttribute(
+			"aria-label",
+			`Sort tracks: ${trackSortLabel}`
+		);
+		this.trackSortButton.setAttribute("title", `Sort tracks: ${trackSortLabel}`);
 		for (const { id } of SUB_TABS) {
 			this.subTabButtons[id].toggleClass(
 				"stereo-subtab-active",
@@ -225,13 +655,17 @@ export class LibraryPane extends Component {
 			"stereo-hidden",
 			this.activeSubTab !== "radio"
 		);
+		this.shareButton.toggleClass(
+			"stereo-hidden",
+			!this.plugin.settings.sharingEnabled
+		);
 		this.scrubEl?.remove();
 		this.scrubEl = null;
 		this.contentEl.removeClass("stereo-has-scrub");
 		this.contentEl.empty();
 		this.contentEl.scrollTop = 0;
+		this.highlightScanned = false;
 
-		const page = this.stack[this.stack.length - 1] ?? { kind: "root" as const };
 		this.favoritesButton.toggleClass(
 			"stereo-button-active",
 			page.kind === "favorites"
@@ -273,6 +707,12 @@ export class LibraryPane extends Component {
 		this.push({ kind: "favorites" });
 	}
 
+	/** Remove an unstarred row immediately while the Favorites page is open. */
+	refreshFavoritesIfOpen(): void {
+		if (this.stack[this.stack.length - 1]?.kind !== "favorites") return;
+		this.render();
+	}
+
 	private pageTitle(page: Page): string {
 		if (page.kind === "root") return "";
 		if (page.kind === "favorites") return "Favorites";
@@ -301,9 +741,15 @@ export class LibraryPane extends Component {
 			this.emptyStatus("No recently played tracks. Songs appear here when playback starts.");
 			return;
 		}
-		this.renderedHistory.forEach((entry, index) => {
+		const visible = this.renderedHistory.slice(
+			0,
+			Math.min(this.historyVisible, this.renderedHistory.length)
+		);
+		visible.forEach((entry, index) => {
 			const { song, playedAt } = entry;
 			const row = this.contentEl.createDiv({ cls: "stereo-list-row stereo-history-row", attr: { "data-history-index": String(index) } });
+			// Newest play is number 1, so the position doubles as "how long ago".
+			row.createDiv({ cls: "stereo-list-row-number", text: String(index + 1) });
 			const cover = row.createDiv({ cls: "stereo-history-cover" });
 			setIcon(cover, "music");
 			if (song.coverArt) {
@@ -313,13 +759,15 @@ export class LibraryPane extends Component {
 			}
 			const meta = row.createDiv({ cls: "stereo-list-row-meta" });
 			meta.createDiv({ cls: "stereo-list-row-title", text: song.title });
-			meta.createDiv({ cls: "stereo-list-row-sub", text: song.artist ?? "Unknown artist" });
+			meta.createDiv({ cls: "stereo-list-row-sub", text: songMeta(song) });
 			const date = new Date(playedAt);
-			meta.createEl("time", {
+			const metaLine = meta.createDiv({ cls: "stereo-history-meta-line" });
+			this.songHeart(metaLine, song);
+			metaLine.createEl("time", {
 				cls: "stereo-list-row-sub", text: date.toLocaleString(),
 				attr: { datetime: date.toISOString() },
 			});
-			for (const [action, label, icon] of [["play", "Play again", "play"], ["append", "Add to queue", "list-plus"]]) {
+			for (const [action, label, icon] of [["play", "Play again", "play"], ["append", "Add to queue", "list-end"]]) {
 				const button = row.createEl("button", {
 					cls: "stereo-button clickable-icon",
 					attr: { "data-history-action": action!, "data-history-index": String(index), "aria-label": `${label}: ${song.title}`, title: label! },
@@ -327,6 +775,20 @@ export class LibraryPane extends Component {
 				setIcon(button, icon!);
 			}
 		});
+
+		if (this.historyVisible < this.renderedHistory.length) {
+			const moreRow = this.contentEl.createDiv({ cls: "stereo-more-row" });
+			const moreButton = moreRow.createEl("button", {
+				cls: "stereo-button stereo-text-button clickable-icon",
+				text: "Load more",
+			});
+			moreButton.addEventListener("click", () => {
+				this.historyVisible += HISTORY_PAGE_SIZE;
+				const scroll = this.contentEl.scrollTop;
+				this.render();
+				this.contentEl.scrollTop = scroll;
+			});
+		}
 	}
 
 	private buildBackRow(title: string): void {
@@ -346,6 +808,9 @@ export class LibraryPane extends Component {
 		switch (this.activeSubTab) {
 			case "albums":
 				void this.renderAlbumsRoot();
+				break;
+			case "tracks":
+				void this.renderTracksRoot();
 				break;
 			case "artists":
 				void this.renderArtistsRoot();
@@ -386,38 +851,180 @@ export class LibraryPane extends Component {
 
 	// --- root lists ---
 
+	/** Client-side album sorts need the whole collection, not just one page. */
+	private async loadAllAlbums(): Promise<Album[] | null> {
+		const token = this.loadToken;
+		const loadingEl = this.contentEl.createDiv({
+			cls: "stereo-library-status",
+			text: "Loading all albums…",
+		});
+		try {
+			const all: Album[] = [];
+			let offset = 0;
+			while (true) {
+				const page = await this.plugin.client.getAlbumList2(
+					"alphabeticalByName",
+					ALBUM_FETCH_SIZE,
+					offset
+				);
+				if (token !== this.loadToken) {
+					loadingEl.remove();
+					return null;
+				}
+				all.push(...page);
+				if (page.length === 0) break;
+				offset += page.length;
+			}
+			loadingEl.remove();
+			return all;
+		} catch {
+			if (token !== this.loadToken) return null;
+			loadingEl.remove();
+			const errorEl = this.contentEl.createDiv({
+				cls: "stereo-library-status",
+			});
+			errorEl.createSpan({ text: "Could not load albums. " });
+			const retry = errorEl.createEl("a", { text: "Retry" });
+			retry.addEventListener("click", () => {
+				this.render();
+			});
+			return null;
+		}
+	}
+
+	private async loadAllTracks(): Promise<Song[] | null> {
+		const token = this.loadToken;
+		const loadingEl = this.contentEl.createDiv({
+			cls: "stereo-library-status",
+			text: "Loading all tracks…",
+		});
+		try {
+			const all: Song[] = [];
+			let offset = 0;
+			while (true) {
+				const result = await this.plugin.client.search3(
+					"",
+					{ artistCount: 0, albumCount: 0, songCount: TRACK_FETCH_SIZE },
+					{ songOffset: offset }
+				);
+				if (token !== this.loadToken) {
+					loadingEl.remove();
+					return null;
+				}
+				all.push(...result.songs);
+				if (result.songs.length === 0) break;
+				offset += result.songs.length;
+			}
+			loadingEl.remove();
+			return all;
+		} catch {
+			if (token !== this.loadToken) return null;
+			loadingEl.remove();
+			const errorEl = this.contentEl.createDiv({
+				cls: "stereo-library-status",
+			});
+			errorEl.createSpan({ text: "Could not load tracks. " });
+			const retry = errorEl.createEl("a", { text: "Retry" });
+			retry.addEventListener("click", () => {
+				this.render();
+			});
+			return null;
+		}
+	}
+
+	private async renderTracksRoot(): Promise<void> {
+		if (!this.tracks) {
+			const all = await this.loadAllTracks();
+			if (!all) return;
+			this.tracks = all;
+			this.tracksVisible = TRACK_PAGE_SIZE;
+		}
+		if (this.tracks.length === 0) {
+			this.emptyStatus("No tracks found.");
+			return;
+		}
+		const songs = sortTracks(
+			this.tracks,
+			trackSortOf(this.plugin.settings.trackSort)
+		);
+		const visible = songs.slice(
+			0,
+			Math.min(this.tracksVisible, songs.length)
+		);
+		const list = this.contentEl.createDiv({ cls: "stereo-track-list" });
+		visible.forEach((_, index) => {
+			this.trackRow(list, songs, index, {
+				showNumber: false,
+				showPlayCount: true,
+			});
+		});
+
+		if (this.tracksVisible < songs.length) {
+			const moreRow = this.contentEl.createDiv({ cls: "stereo-more-row" });
+			const moreButton = moreRow.createEl("button", {
+				cls: "stereo-button stereo-text-button clickable-icon",
+				text: "Load more",
+			});
+			moreButton.addEventListener("click", () => {
+				this.tracksVisible += TRACK_PAGE_SIZE;
+				const scroll = this.contentEl.scrollTop;
+				this.render();
+				this.contentEl.scrollTop = scroll;
+			});
+		}
+		this.consumePendingScrollToCurrent();
+	}
+
 	private async renderAlbumsRoot(): Promise<void> {
+		const sort = albumSortOf(this.plugin.settings.albumSort);
+		const clientSort =
+			sort === "releaseDate" || sort === "rating" || sort === "favorites";
+		const serverSort = clientSort ? null : sort;
 		if (!this.albums) {
-			const page = await this.loadPage(() =>
-				this.plugin.client.getAlbumList2("alphabeticalByName", ALBUM_PAGE_SIZE, 0)
-			);
-			if (!page) return;
-			this.albums = page;
-			this.albumsExhausted = page.length < ALBUM_PAGE_SIZE;
+			if (!serverSort) {
+				const all = await this.loadAllAlbums();
+				if (!all) return;
+				this.albums = sortAlbums(all, sort);
+				this.albumsExhausted = true;
+			} else {
+				const page = await this.loadPage(() =>
+					this.plugin.client.getAlbumList2(
+						serverSort,
+						ALBUM_PAGE_SIZE,
+						0
+					)
+				);
+				if (!page) return;
+				this.albums = page;
+				this.albumsExhausted = page.length < ALBUM_PAGE_SIZE;
+			}
 		}
 
 		const grid = this.contentEl.createDiv({ cls: "stereo-grid" });
 		for (const album of this.albums) this.albumCard(grid, album);
 
-		if (!this.albumsExhausted) {
+		if (!this.albumsExhausted && serverSort) {
 			const moreRow = this.contentEl.createDiv({ cls: "stereo-more-row" });
 			const moreButton = moreRow.createEl("button", {
 				cls: "stereo-button stereo-text-button clickable-icon",
 				text: "Load more",
 			});
 			const loadMore = async (): Promise<void> => {
+				if (!serverSort) return;
 				moreButton.disabled = true;
 				const token = this.loadToken;
 				try {
 					const next = await this.plugin.client.getAlbumList2(
-						"alphabeticalByName",
+						serverSort,
 						ALBUM_PAGE_SIZE,
 						this.albums?.length ?? 0
 					);
 					if (token !== this.loadToken || !this.albums) return;
 					this.albums = [...this.albums, ...next];
 					this.albumsExhausted = next.length < ALBUM_PAGE_SIZE;
+					const scroll = this.contentEl.scrollTop;
 					this.render();
+					this.contentEl.scrollTop = scroll;
 				} catch {
 					if (token !== this.loadToken) return;
 					moreButton.disabled = false;
@@ -557,6 +1164,8 @@ export class LibraryPane extends Component {
 		const result = await this.loadPage(() => this.plugin.client.getStarred2());
 		if (!result) return;
 		const { artists, albums, songs } = result;
+		this.plugin.favorites.learnSongs(songs);
+		this.plugin.ratings.learnSongs(songs);
 
 		if (artists.length === 0 && albums.length === 0 && songs.length === 0) {
 			this.emptyStatus(
@@ -578,9 +1187,10 @@ export class LibraryPane extends Component {
 			this.sectionHeading("Tracks");
 			const list = this.contentEl.createDiv({ cls: "stereo-track-list" });
 			songs.forEach((_, i) => {
-				this.trackRow(list, songs, i, { showNumber: false, hideArtist: false });
+				this.trackRow(list, songs, i, { showNumber: false });
 			});
 		}
+		this.consumePendingScrollToCurrent();
 	}
 
 	private sectionHeading(text: string): void {
@@ -605,9 +1215,15 @@ export class LibraryPane extends Component {
 			() => !!result.artist.starred,
 			() => this.toggleArtistFavorite(result.artist)
 		);
+		this.shareActionIcon(actions, "Share artist", () => {
+			this.plugin.openShare(shareTargetForArtist(result.artist));
+		});
 
 		const grid = this.contentEl.createDiv({ cls: "stereo-grid" });
-		for (const album of result.albums) this.albumCard(grid, album, true);
+		const sort = artistAlbumSortOf(this.plugin.settings.artistAlbumSort);
+		for (const album of sortAlbums(result.albums, sort)) {
+			this.albumCard(grid, album);
+		}
 	}
 
 	private async renderAlbumPage(id: string): Promise<void> {
@@ -626,10 +1242,13 @@ export class LibraryPane extends Component {
 			});
 		}
 		const headerText = header.createDiv({ cls: "stereo-detail-text" });
-		headerText.createDiv({ cls: "stereo-detail-title", text: album.name });
+		headerText.createDiv({
+			cls: "stereo-detail-title",
+			text: albumLabelFor(album),
+		});
 		const artistLine = headerText.createDiv({
 			cls: "stereo-detail-meta",
-			text: album.artist ?? "",
+			text: album.artist?.trim() || "Unknown artist",
 		});
 		if (album.artistId) {
 			artistLine.addClass("stereo-link");
@@ -637,29 +1256,42 @@ export class LibraryPane extends Component {
 				this.openArtist(album.artistId as string, album.artist ?? "");
 			});
 		}
-		const metaParts: string[] = [];
-		if (album.year) metaParts.push(String(album.year));
-		metaParts.push(songCountLabel(songs.length));
-		headerText.createDiv({ cls: "stereo-detail-meta", text: metaParts.join(" · ") });
+		headerText.createDiv({
+			cls: "stereo-detail-meta",
+			text: songCountLabel(songs.length),
+		});
 
 		const playRow = headerText.createDiv({ cls: "stereo-detail-actions" });
-		const playButton = playRow.createEl("button", {
-			cls: "stereo-button stereo-text-button clickable-icon",
-			text: "Play",
-		});
-		playButton.addEventListener("click", () => {
-			void this.plugin.player.setQueue(songs, 0);
+		this.actionIcon(playRow, "play", "Play album", () => {
+			void this.plugin.player.setQueue(songs, 0, {
+				kind: "album",
+				id: album.id,
+				name: album.name,
+				artist: album.artist,
+			});
 		});
 		this.heartButton(
 			playRow,
 			() => !!album.starred,
 			() => this.toggleAlbumFavorite(album)
 		);
+		this.shareActionIcon(playRow, "Share album", () => {
+			this.plugin.openShare(shareTargetForAlbum(album));
+		});
 
 		const list = this.contentEl.createDiv({ cls: "stereo-track-list" });
 		songs.forEach((song, i) => {
-			this.trackRow(list, songs, i, { showNumber: true, hideArtist: true });
+			this.trackRow(list, songs, i, {
+				showNumber: true,
+				origin: {
+					kind: "album",
+					id: album.id,
+					name: album.name,
+					artist: album.artist,
+				},
+			});
 		});
+		this.consumePendingScrollToCurrent();
 	}
 
 	private async renderPlaylistPage(id: string): Promise<void> {
@@ -675,12 +1307,16 @@ export class LibraryPane extends Component {
 			text: songCountLabel(songs.length),
 		});
 		const playRow = headerText.createDiv({ cls: "stereo-detail-actions" });
-		const playButton = playRow.createEl("button", {
-			cls: "stereo-button stereo-text-button clickable-icon",
-			text: "Play",
+		this.actionIcon(playRow, "play", "Play playlist", () => {
+			void this.plugin.player.setQueue(songs, 0, {
+				kind: "playlist",
+				id: playlist.id,
+				name: playlist.name,
+				songCount: songs.length,
+			});
 		});
-		playButton.addEventListener("click", () => {
-			void this.plugin.player.setQueue(songs, 0);
+		this.shareActionIcon(playRow, "Share playlist", () => {
+			this.plugin.openShare(shareTargetForPlaylist(playlist));
 		});
 
 		if (songs.length === 0) {
@@ -691,7 +1327,12 @@ export class LibraryPane extends Component {
 		songs.forEach((song, i) => {
 			this.trackRow(list, songs, i, {
 				showNumber: false,
-				hideArtist: false,
+				origin: {
+					kind: "playlist",
+					id: playlist.id,
+					name: playlist.name,
+					songCount: songs.length,
+				},
 				removeFromPlaylist: (index) => {
 					void this.managePlaylist("Removed from playlist.", () =>
 						this.plugin.client.updatePlaylist(playlist.id, {
@@ -704,9 +1345,52 @@ export class LibraryPane extends Component {
 				},
 			});
 		});
+		this.consumePendingScrollToCurrent();
 	}
 
 	// --- favorites plumbing (shared by detail-page hearts and context menus) ---
+
+	private actionIcon(
+		parent: HTMLElement,
+		icon: string,
+		label: string,
+		onClick: () => void
+	): HTMLButtonElement {
+		const button = parent.createEl("button", {
+			cls: "stereo-button clickable-icon",
+			attr: { "aria-label": label, title: label },
+		});
+		setIcon(button, icon);
+		button.addEventListener("click", onClick);
+		return button;
+	}
+
+	private shareActionIcon(
+		parent: HTMLElement,
+		label: string,
+		onClick: () => void
+	): HTMLButtonElement {
+		const button = this.actionIcon(parent, "share-2", label, onClick);
+		button.addClass("stereo-share-detail");
+		button.toggleClass(
+			"stereo-hidden",
+			!this.plugin.settings.sharingEnabled
+		);
+		return button;
+	}
+
+	/** Row-level favorite + rating control backed by the shared session indices. */
+	private songHeart(parent: HTMLElement, song: Song): void {
+		createSongHeart(
+			parent,
+			song,
+			this.plugin.favorites,
+			this.plugin.ratings,
+			(target) => this.plugin.toggleSongFavorite(target),
+			(target, rating) => this.plugin.toggleSongRating(target, rating),
+			this.plugin.settings.showRating
+		);
+	}
 
 	/** Heart toggle for detail-page headers; keeps its own filled state fresh. */
 	private heartButton(
@@ -715,7 +1399,7 @@ export class LibraryPane extends Component {
 		toggle: () => Promise<void>
 	): void {
 		const button = parent.createEl("button", {
-			cls: "stereo-button clickable-icon",
+			cls: "stereo-button clickable-icon stereo-heart-button",
 		});
 		setIcon(button, "heart");
 		const sync = () => {
@@ -759,10 +1443,29 @@ export class LibraryPane extends Component {
 
 	// --- row/card builders ---
 
-	private albumCard(grid: HTMLElement, album: Album, hideArtist = false): void {
+	private rowTitle(
+		meta: HTMLElement,
+		text: string,
+		external: boolean
+	): void {
+		const line = meta.createDiv({ cls: "stereo-title-line" });
+		line.createDiv({ cls: "stereo-list-row-title", text });
+		if (external) {
+			line.createSpan({
+				cls: "stereo-external-badge",
+				text: "External",
+				attr: { title: "From a streaming provider" },
+			});
+		}
+	}
+
+	private albumCard(grid: HTMLElement, album: Album): void {
+		const external = isExternalId(album.id);
 		const card = grid.createDiv({ cls: "stereo-card" });
+		card.toggleClass("stereo-card-external", external);
+		const cover = card.createDiv({ cls: "stereo-card-cover-wrap" });
 		if (album.coverArt) {
-			card.createEl("img", {
+			cover.createEl("img", {
 				cls: "stereo-card-cover",
 				attr: {
 					src: this.plugin.client.coverArtUrl(album.coverArt, 300),
@@ -771,13 +1474,27 @@ export class LibraryPane extends Component {
 				},
 			});
 		} else {
-			const placeholder = card.createDiv({ cls: "stereo-card-cover stereo-card-cover-empty" });
+			const placeholder = cover.createDiv({ cls: "stereo-card-cover stereo-card-cover-empty" });
 			setIcon(placeholder, "music");
 		}
-		card.createDiv({ cls: "stereo-card-title", text: album.name });
-		if (!hideArtist) {
-			card.createDiv({ cls: "stereo-card-artist", text: album.artist ?? "" });
+		const titleLine = card.createDiv({
+			cls: "stereo-title-line stereo-card-title-line",
+		});
+		titleLine.createDiv({
+			cls: "stereo-card-title",
+			text: albumLabelFor(album),
+		});
+		if (external) {
+			titleLine.createSpan({
+				cls: "stereo-external-badge",
+				text: "External",
+				attr: { title: "From a streaming provider" },
+			});
 		}
+		card.createDiv({
+			cls: "stereo-card-artist",
+			text: album.artist?.trim() || "Unknown artist",
+		});
 
 		card.addEventListener("click", () => {
 			this.push({ kind: "album", id: album.id, name: album.name });
@@ -788,9 +1505,11 @@ export class LibraryPane extends Component {
 	}
 
 	private artistRow(artist: Artist): void {
+		const external = isExternalId(artist.id);
 		const row = this.contentEl.createDiv({ cls: "stereo-list-row" });
+		row.toggleClass("stereo-list-row-external", external);
 		const meta = row.createDiv({ cls: "stereo-list-row-meta" });
-		meta.createDiv({ cls: "stereo-list-row-title", text: artist.name });
+		this.rowTitle(meta, artist.name, external);
 		meta.createDiv({
 			cls: "stereo-list-row-sub",
 			text: albumCountLabel(artist.albumCount ?? 0),
@@ -840,13 +1559,23 @@ export class LibraryPane extends Component {
 		index: number,
 		options: {
 			showNumber: boolean;
-			hideArtist: boolean;
+			showPlayCount?: boolean;
+			/** Album/playlist this row belongs to, when the queue is replaced. */
+			origin?: QueueOrigin;
 			/** Present on playlist pages: removes this row from the playlist. */
 			removeFromPlaylist?: (index: number) => void;
 		}
 	): void {
 		const song = songs[index] as Song;
+		const external = isExternalId(song.id);
 		const row = list.createDiv({ cls: "stereo-list-row" });
+		row.toggleClass("stereo-list-row-external", external);
+		row.dataset.songId = song.id;
+		if (song.id === this.plugin.player.getState().track?.id) {
+			row.addClass("stereo-list-row-current");
+			this.highlightedSongId = song.id;
+			this.highlightedRow = row;
+		}
 		if (options.showNumber) {
 			row.createSpan({
 				cls: "stereo-list-row-number",
@@ -854,9 +1583,16 @@ export class LibraryPane extends Component {
 			});
 		}
 		const meta = row.createDiv({ cls: "stereo-list-row-meta" });
-		meta.createDiv({ cls: "stereo-list-row-title", text: song.title });
-		if (!options.hideArtist) {
-			meta.createDiv({ cls: "stereo-list-row-sub", text: song.artist ?? "" });
+		this.rowTitle(meta, song.title, external);
+		meta.createDiv({ cls: "stereo-list-row-sub", text: songMeta(song) });
+		this.songHeart(row, song);
+		if (options.showPlayCount) {
+			const label = playCountLabel(song.playCount ?? 0);
+			row.createSpan({
+				cls: "stereo-list-row-plays",
+				text: label,
+				attr: { title: label },
+			});
 		}
 		if (song.duration) {
 			row.createSpan({
@@ -868,7 +1604,11 @@ export class LibraryPane extends Component {
 		row.addEventListener("click", () => {
 			switch (this.plugin.settings.trackClickAction) {
 				case "play":
-					void this.plugin.player.setQueue([...songs], index);
+					void this.plugin.player.setQueue(
+						[...songs],
+						index,
+						options.origin ?? null
+					);
 					break;
 				case "addToQueue":
 					void this.plugin.player.addToQueue([song]);
@@ -906,16 +1646,16 @@ export class LibraryPane extends Component {
 		);
 		menu.addItem((item) =>
 			item.setTitle("Play next").setIcon("corner-down-right").onClick(() => {
-				this.plugin.player.playNext([song]);
+				void this.plugin.player.playNext([song]);
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Add to queue").setIcon("list-plus").onClick(() => {
+			item.setTitle("Add to queue").setIcon("list-end").onClick(() => {
 				void this.plugin.player.addToQueue([song]);
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Start station").setIcon("disc-3").onClick(() => {
+			item.setTitle("Start mix").setIcon("disc-3").onClick(() => {
 				void this.plugin.startStation(
 					{ kind: "song", id: song.id, label: song.title, genre: song.genre },
 					song
@@ -923,10 +1663,45 @@ export class LibraryPane extends Component {
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Add to playlist…").setIcon("list-music").onClick(() => {
-				void this.addToPlaylist([song]);
-			})
+			item
+				.setTitle("Add to playlist…")
+				.setIcon("list-plus")
+				.setDisabled(!!song.streamUrl)
+				.onClick(() => {
+					void this.addToPlaylist([song]);
+				})
 		);
+		if (!song.streamUrl) {
+			const albumId = song.albumId;
+			menu.addSeparator();
+			if (this.plugin.settings.sharingEnabled) {
+				menu.addItem((item) =>
+					item
+						.setTitle("Share…")
+						.setIcon("share-2")
+						.onClick(() => {
+							this.plugin.openShare(shareTargetForSong(song));
+						})
+				);
+			}
+			menu.addItem((item) =>
+				item
+					.setTitle("Open album in Navidrome")
+					.setIcon("external-link")
+					.setDisabled(!albumId)
+					.onClick(() => {
+						if (albumId) this.plugin.openNavidromeAlbum(albumId);
+					})
+			);
+			menu.addItem((item) =>
+				item
+					.setTitle("Download track to clipboard")
+					.setIcon("download")
+					.onClick(() => {
+						void this.plugin.downloadTrack(song);
+					})
+			);
+		}
 		if (context?.removeFromPlaylist) {
 			const remove = context.removeFromPlaylist;
 			menu.addItem((item) =>
@@ -956,11 +1731,15 @@ export class LibraryPane extends Component {
 		menu.addSeparator();
 		menu.addItem((item) =>
 			item
-				.setTitle(song.starred ? "Remove from favorites" : "Add to favorites")
+				.setTitle(
+					this.plugin.favorites.isStarred(song)
+						? "Remove from favorites"
+						: "Add to favorites"
+				)
 				.setIcon("heart")
 				.onClick(async () => {
 					try {
-						song.starred = await this.plugin.toggleSongFavorite(song);
+						await this.plugin.toggleSongFavorite(song);
 					} catch {
 						new Notice("Could not update favorites on the server.");
 					}
@@ -974,26 +1753,31 @@ export class LibraryPane extends Component {
 		menu.addItem((item) =>
 			item.setTitle("Play").setIcon("play").onClick(() => {
 				void this.withAlbumSongs(album, (songs) =>
-					this.plugin.player.setQueue(songs, 0)
+					this.plugin.player.setQueue(songs, 0, {
+						kind: "album",
+						id: album.id,
+						name: album.name,
+						artist: album.artist,
+					})
 				);
 			})
 		);
 		menu.addItem((item) =>
 			item.setTitle("Play next").setIcon("corner-down-right").onClick(() => {
 				void this.withAlbumSongs(album, (songs) => {
-					this.plugin.player.playNext(songs);
+					void this.plugin.player.playNext(songs);
 				});
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Add to queue").setIcon("list-plus").onClick(() => {
+			item.setTitle("Add to queue").setIcon("list-end").onClick(() => {
 				void this.withAlbumSongs(album, (songs) =>
 					this.plugin.player.addToQueue(songs)
 				);
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Start station").setIcon("disc-3").onClick(() => {
+			item.setTitle("Start mix").setIcon("disc-3").onClick(() => {
 				void this.plugin.startStation({
 					kind: "album",
 					id: album.id,
@@ -1003,9 +1787,24 @@ export class LibraryPane extends Component {
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Add to playlist…").setIcon("list-music").onClick(() => {
+			item.setTitle("Add to playlist…").setIcon("list-plus").onClick(() => {
 				void this.withAlbumSongs(album, (songs) => this.addToPlaylist(songs));
 			})
+		);
+		if (this.plugin.settings.sharingEnabled) {
+			menu.addItem((item) =>
+				item.setTitle("Share…").setIcon("share-2").onClick(() => {
+					this.plugin.openShare(shareTargetForAlbum(album));
+				})
+			);
+		}
+		menu.addItem((item) =>
+			item
+				.setTitle("Open album in Navidrome")
+				.setIcon("external-link")
+				.onClick(() => {
+					this.plugin.openNavidromeAlbum(album.id);
+				})
 		);
 		if (album.artistId) {
 			menu.addSeparator();
@@ -1034,7 +1833,7 @@ export class LibraryPane extends Component {
 	showArtistMenu(event: MouseEvent, artist: Artist): void {
 		const menu = new Menu();
 		menu.addItem((item) =>
-			item.setTitle("Start station").setIcon("disc-3").onClick(() => {
+			item.setTitle("Start mix").setIcon("disc-3").onClick(() => {
 				void this.plugin.startStation({
 					kind: "artist",
 					id: artist.id,
@@ -1042,6 +1841,13 @@ export class LibraryPane extends Component {
 				});
 			})
 		);
+		if (this.plugin.settings.sharingEnabled) {
+			menu.addItem((item) =>
+				item.setTitle("Share…").setIcon("share-2").onClick(() => {
+					this.plugin.openShare(shareTargetForArtist(artist));
+				})
+			);
+		}
 		menu.addSeparator();
 		menu.addItem((item) =>
 			item
@@ -1063,23 +1869,50 @@ export class LibraryPane extends Component {
 		menu.addItem((item) =>
 			item.setTitle("Play").setIcon("play").onClick(() => {
 				void this.withPlaylistSongs(playlist, (songs) =>
-					this.plugin.player.setQueue(songs, 0)
+					this.plugin.player.setQueue(songs, 0, {
+						kind: "playlist",
+						id: playlist.id,
+						name: playlist.name,
+						songCount: songs.length,
+					})
 				);
 			})
 		);
 		menu.addItem((item) =>
 			item.setTitle("Play next").setIcon("corner-down-right").onClick(() => {
 				void this.withPlaylistSongs(playlist, (songs) => {
-					this.plugin.player.playNext(songs);
+					void this.plugin.player.playNext(songs);
 				});
 			})
 		);
 		menu.addItem((item) =>
-			item.setTitle("Add to queue").setIcon("list-plus").onClick(() => {
+			item.setTitle("Add to queue").setIcon("list-end").onClick(() => {
 				void this.withPlaylistSongs(playlist, (songs) =>
 					this.plugin.player.addToQueue(songs)
 				);
 			})
+		);
+		menu.addItem((item) =>
+			item.setTitle("Add to playlist…").setIcon("list-plus").onClick(() => {
+				void this.withPlaylistSongs(playlist, (songs) =>
+					this.addToPlaylist(songs)
+				);
+			})
+		);
+		if (this.plugin.settings.sharingEnabled) {
+			menu.addItem((item) =>
+				item.setTitle("Share…").setIcon("share-2").onClick(() => {
+					this.plugin.openShare(shareTargetForPlaylist(playlist));
+				})
+			);
+		}
+		menu.addItem((item) =>
+			item
+				.setTitle("Open playlist in Navidrome")
+				.setIcon("external-link")
+				.onClick(() => {
+					this.plugin.openNavidromePlaylist(playlist.id);
+				})
 		);
 		menu.addSeparator();
 		menu.addItem((item) =>
@@ -1211,36 +2044,9 @@ export class LibraryPane extends Component {
 		await this.plugin.player.playTrack({ ...radioSong(station), streamUrl });
 	}
 
-	/** "Add to playlist…" flow shared by the song and album menus. */
-	private async addToPlaylist(songs: Song[]): Promise<void> {
-		let playlists: Playlist[];
-		try {
-			playlists = await this.plugin.client.getPlaylists();
-		} catch {
-			new Notice("Could not load playlists from the server.");
-			return;
-		}
-		const ids = songs.map((song) => song.id);
-		const added = `Added ${songs.length === 1 ? "1 track" : `${songs.length} tracks`}`;
-		new PlaylistPickerModal(this.plugin.app, playlists, (choice) => {
-			if (choice.kind === "new") {
-				new PlaylistNameModal(
-					this.plugin.app,
-					(name) => {
-						void this.managePlaylist(`${added} to "${name}".`, () =>
-							this.plugin.client.createPlaylist(name, ids)
-						);
-					},
-					{ title: "New playlist", cta: "Create" }
-				).open();
-				return;
-			}
-			void this.managePlaylist(`${added} to "${choice.playlist.name}".`, () =>
-				this.plugin.client.updatePlaylist(choice.playlist.id, {
-					addSongIds: ids,
-				})
-			);
-		}).open();
+	/** "Add to playlist…" flow shared by lists, queues, and the player. */
+	async addToPlaylist(songs: Song[]): Promise<void> {
+		await this.plugin.addToPlaylist(songs);
 	}
 
 	/** Run a playlist write against the server, then refresh cached lists. */
@@ -1322,4 +2128,14 @@ function formatDuration(totalSeconds: number): string {
 	const minutes = Math.floor(seconds / 60);
 	const rest = seconds % 60;
 	return `${minutes}:${String(rest).padStart(2, "0")}`;
+}
+
+function playCountLabel(count: number): string {
+	return count === 1 ? "1 play" : `${count} plays`;
+}
+
+function createdTimestamp(value: string | undefined): number {
+	if (!value) return 0;
+	const time = Date.parse(value);
+	return Number.isFinite(time) ? time : 0;
 }

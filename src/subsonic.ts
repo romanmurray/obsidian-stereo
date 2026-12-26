@@ -1,5 +1,7 @@
 import { requestUrl, type RequestUrlResponse } from "obsidian";
+import type { ConnectionManager } from "./connection";
 import { md5Hex } from "./md5";
+import { activeServer, serverApiUrl, type ServerConfig } from "./servers";
 import type { StereoSettings } from "./settings";
 
 /**
@@ -38,6 +40,12 @@ export interface Song {
 	duration?: number;
 	contentType?: string;
 	starred?: string;
+	/** Per-user star rating from OpenSubsonic/Navidrome, 1-5. */
+	userRating?: number;
+	/** Number of plays reported by the server. */
+	playCount?: number;
+	/** Date the track was added to the server library. */
+	created?: string;
 	/**
 	 * Direct playback URL. Set only for internet radio entries; regular tracks
 	 * stream via `streamUrl(id)`.
@@ -59,6 +67,12 @@ export interface ArtistIndex {
 	artist: Artist[];
 }
 
+export interface ItemDate {
+	year?: number;
+	month?: number;
+	day?: number;
+}
+
 export interface Album {
 	id: string;
 	name: string;
@@ -68,8 +82,11 @@ export interface Album {
 	songCount?: number;
 	duration?: number;
 	year?: number;
+	releaseDate?: ItemDate;
+	originalReleaseDate?: ItemDate;
 	genre?: string;
 	starred?: string;
+	userRating?: number;
 }
 
 export type AlbumListType =
@@ -95,6 +112,37 @@ export interface RadioStation {
 	name: string;
 	streamUrl: string;
 	homePageUrl?: string;
+}
+
+/** One entry inside a share, as returned by Navidrome's Subsonic getShares. */
+export interface ShareEntry {
+	id: string;
+	title: string;
+	name?: string;
+	artist?: string;
+	album?: string;
+	isDir?: boolean;
+	songCount?: number;
+}
+
+/** A public share link returned by the Subsonic sharing endpoints. */
+export interface ShareLink {
+	id: string;
+	url: string;
+	description?: string;
+	username: string;
+	created: string;
+	expires?: string;
+	lastVisited?: string;
+	visitCount?: number;
+	entry?: ShareEntry[];
+}
+
+export interface CreateShareOptions {
+	ids: string[];
+	description?: string;
+	expiresAt?: Date;
+	downloadable?: boolean;
 }
 
 /** One lyrics line; `start` is milliseconds into the track when time-synced. */
@@ -148,9 +196,29 @@ function starParams(target: StarTarget): RequestParams {
 
 export class SubsonicClient {
 	private getSettings: () => StereoSettings;
+	private connection: ConnectionManager | null;
 
-	constructor(getSettings: () => StereoSettings) {
+	constructor(
+		getSettings: () => StereoSettings,
+		connection: ConnectionManager | null = null
+	) {
 		this.getSettings = getSettings;
+		this.connection = connection;
+	}
+
+	private server(): ServerConfig | null {
+		return activeServer(this.getSettings());
+	}
+
+	private requireServer(): ServerConfig {
+		const server = this.server();
+		if (!server || !serverApiUrl(server) || !server.username || !server.password) {
+			throw new SubsonicError(
+				"config",
+				"Configure a server URL, username, and password first."
+			);
+		}
+		return server;
 	}
 
 	/**
@@ -159,23 +227,26 @@ export class SubsonicClient {
 	 * Throws a `config` error when settings are incomplete.
 	 */
 	buildUrl(endpoint: string, params: RequestParams = {}): string {
-		const { serverUrl, username, password } = this.getSettings();
-		if (!serverUrl || !username || !password) {
-			throw new SubsonicError(
-				"config",
-				"Server URL, username, and password must all be set."
-			);
-		}
+		const server = this.requireServer();
+		const base = this.connection?.currentUrl() || serverApiUrl(server);
+		return this.buildUrlFor(server, base, endpoint, params);
+	}
 
-		const base = serverUrl.replace(/\/+$/, "");
+	private buildUrlFor(
+		server: ServerConfig,
+		baseUrl: string,
+		endpoint: string,
+		params: RequestParams = {}
+	): string {
+		const base = baseUrl.replace(/\/+$/, "");
 		const saltBytes = window.crypto.getRandomValues(new Uint8Array(8));
 		const salt = [...saltBytes]
 			.map((byte) => byte.toString(16).padStart(2, "0"))
 			.join("");
-		const token = md5Hex(password + salt);
+		const token = md5Hex(server.password + salt);
 
 		const query = new URLSearchParams({
-			u: username,
+			u: server.username,
 			t: token,
 			s: salt,
 			v: PROTOCOL_VERSION,
@@ -192,16 +263,102 @@ export class SubsonicClient {
 		return `${base}/rest/${endpoint}.view?${query.toString()}`;
 	}
 
+	/** Lightweight reachability probe; HTTP success is enough, auth is ignored. */
+	async probe(baseUrl: string): Promise<boolean> {
+		const server = this.server();
+		if (!server || !baseUrl) return false;
+		try {
+			const response = await requestUrl({
+				url: this.buildUrlFor(server, baseUrl, "ping"),
+				throw: false,
+			});
+			return response.status >= 200 && response.status < 300;
+		} catch {
+			return false;
+		}
+	}
+
 	/** Perform a JSON request and unwrap the Subsonic envelope. */
 	private async request(
 		endpoint: string,
-		params: RequestParams = {}
+		params: RequestParams = {},
+		options: { method?: "GET" | "POST" } = {}
 	): Promise<SubsonicEnvelope["subsonic-response"]> {
-		const url = this.buildUrl(endpoint, params);
+		const server = this.requireServer();
+		const current = this.connection?.currentUrl() || serverApiUrl(server);
+		const fallback = this.connection?.fallbackUrl() ?? null;
+		const bases = [current, fallback].filter(
+			(value, index, all): value is string =>
+				!!value && all.indexOf(value) === index
+		);
+
+		let lastError: SubsonicError | null = null;
+		for (const base of bases) {
+			try {
+				const result = await this.requestAt(
+					server,
+					base,
+					endpoint,
+					params,
+					options
+				);
+				this.connection?.noteRequest(base, true);
+				return result;
+			} catch (error) {
+				if (!(error instanceof SubsonicError)) throw error;
+				if (error.kind === "auth" || error.kind === "server") {
+					this.connection?.noteRequest(base, true);
+					throw error;
+				}
+				this.connection?.noteRequest(base, error.code !== undefined);
+				lastError = error;
+				const retryable =
+					error.code === undefined ||
+					(error.code >= 500 && error.code !== 501);
+				if (!retryable) throw error;
+			}
+		}
+		throw (
+			lastError ??
+			new SubsonicError("unreachable", "Could not reach the server.")
+		);
+	}
+
+	private async requestAt(
+		server: ServerConfig,
+		baseUrl: string,
+		endpoint: string,
+		params: RequestParams,
+		options: { method?: "GET" | "POST" }
+	): Promise<SubsonicEnvelope["subsonic-response"]> {
+		const method = options.method ?? "GET";
+		const url = this.buildUrlFor(
+			server,
+			baseUrl,
+			endpoint,
+			method === "POST" ? {} : params
+		);
+
+		let formBody: string | undefined;
+		if (method === "POST") {
+			const form = new URLSearchParams();
+			for (const [key, value] of Object.entries(params)) {
+				for (const item of Array.isArray(value) ? value : [value]) {
+					form.append(key, String(item));
+				}
+			}
+			formBody = form.toString();
+		}
 
 		let response: RequestUrlResponse;
 		try {
-			response = await requestUrl({ url, throw: false });
+			response = await requestUrl({
+				url,
+				method,
+				body: formBody,
+				contentType: method === "POST" ? "application/x-www-form-urlencoded" : undefined,
+				throw: false,
+			});
 		} catch {
 			throw new SubsonicError("unreachable", "Could not reach the server.");
 		}
@@ -275,6 +432,18 @@ export class SubsonicClient {
 		}
 		const { album, ...artist } = payload;
 		return { artist, albums: toArray(album) };
+	}
+
+	/** One track by id, or null when the server no longer has it (code 70). */
+	async getSong(id: string): Promise<Song | null> {
+		try {
+			const body = await this.request("getSong", { id });
+			return (body.song as Song | undefined) ?? null;
+		} catch (error) {
+			// 70 is Subsonic's "the requested data was not found".
+			if (error instanceof SubsonicError && error.code === 70) return null;
+			throw error;
+		}
 	}
 
 	/** One album with its tracks. */
@@ -352,6 +521,11 @@ export class SubsonicClient {
 		await this.request("unstar", starParams(target));
 	}
 
+	/** Set a song's 1–5 star rating, or clear it with 0. */
+	async setRating(id: string, rating: number): Promise<void> {
+		await this.request("setRating", { id, rating });
+	}
+
 	/** Create a playlist from an ordered list of song ids. */
 	async createPlaylist(name: string, songIds: string[]): Promise<void> {
 		await this.request("createPlaylist", { name, songId: songIds });
@@ -424,15 +598,92 @@ export class SubsonicClient {
 		await this.request("deleteInternetRadioStation", { id });
 	}
 
+	/** Public share links owned by the current account (all accounts for admins). */
+	async getShares(): Promise<ShareLink[]> {
+		const body = await this.request("getShares");
+		const payload = body.shares as
+			| { share?: ShareLink | ShareLink[] }
+			| undefined;
+		return toArray(payload?.share);
+	}
+
+	/**
+	 * Create a public share for one or more resources. Small lists use GET;
+	 * large queues switch to POST so their ids never hit a URL length limit.
+	 */
+	async createShare(options: CreateShareOptions): Promise<ShareLink> {
+		if (options.ids.length === 0) {
+			throw new SubsonicError("server", "There is nothing to share.");
+		}
+		const params: RequestParams = { id: options.ids };
+		if (options.description) params.description = options.description;
+		if (options.expiresAt) params.expires = options.expiresAt.getTime();
+		if (options.downloadable !== undefined) {
+			params.downloadable = String(options.downloadable);
+		}
+
+		const body = await this.request("createShare", params, {
+			method: options.ids.length > 25 ? "POST" : "GET",
+		});
+		const payload = body.shares as
+			| { share?: ShareLink | ShareLink[] }
+			| undefined;
+		const share = toArray(payload?.share)[0];
+		if (!share) {
+			throw new SubsonicError(
+				"server",
+				"The server did not return the created share."
+			);
+		}
+		return share;
+	}
+
+	/** Remove a public share link. */
+	async deleteShare(id: string): Promise<void> {
+		await this.request("deleteShare", { id });
+	}
+
+	/**
+	 * Change an existing share. Omitted fields are left untouched by Navidrome
+	 * 0.64+; sending an empty description clears it.
+	 */
+	async updateShare(
+		id: string,
+		changes: {
+			description?: string;
+			expiresAt?: Date;
+			downloadable?: boolean;
+		}
+	): Promise<void> {
+		const params: RequestParams = { id };
+		if (changes.description !== undefined) {
+			params.description = changes.description;
+		}
+		if (changes.expiresAt) params.expires = changes.expiresAt.getTime();
+		if (changes.downloadable !== undefined) {
+			params.downloadable = String(changes.downloadable);
+		}
+		await this.request("updateShare", params);
+	}
+
 	/**
 	 * Server-side search across artists, albums, and songs. The server does
 	 * substring matching; callers layer fuzzy ranking on top.
 	 */
 	async search3(
 		query: string,
-		counts: { artistCount: number; albumCount: number; songCount: number }
+		counts: { artistCount: number; albumCount: number; songCount: number },
+		offsets: {
+			artistOffset?: number;
+			albumOffset?: number;
+			songOffset?: number;
+		} = {}
 	): Promise<{ artists: Artist[]; albums: Album[]; songs: Song[] }> {
-		const body = await this.request("search3", { query, ...counts });
+		const params: Record<string, string | number> = { query, ...counts };
+		if (offsets.artistOffset) params.artistOffset = offsets.artistOffset;
+		if (offsets.albumOffset) params.albumOffset = offsets.albumOffset;
+		if (offsets.songOffset) params.songOffset = offsets.songOffset;
+		const body = await this.request("search3", params);
 		const payload = body.searchResult3 as
 			| {
 					artist?: Artist | Artist[];
@@ -476,6 +727,33 @@ export class SubsonicClient {
 		const body = await this.request("getRandomSongs", params);
 		const payload = body.randomSongs as { song?: Song | Song[] } | undefined;
 		return toArray(payload?.song);
+	}
+
+	/**
+	 * Base URL for Navidrome's web UI, without the `/rest` API path. Browser
+	 * links prefer WAN so they also work outside the LAN.
+	 */
+	webBaseUrl(): string {
+		const server = this.requireServer();
+		const preferWan = this.getSettings().preferWanForBrowser !== false;
+		const primary = preferWan ? server.wanUrl : server.lanUrl;
+		const secondary = preferWan ? server.lanUrl : server.wanUrl;
+		return (
+			primary ||
+			secondary ||
+			this.connection?.currentUrl() ||
+			serverApiUrl(server)
+		);
+	}
+
+	/** Stable per-account key for local caches; never includes the password. */
+	accountKey(): string {
+		const server = this.requireServer();
+		return `${server.wanUrl || server.lanUrl}\n${server.username}`;
+	}
+
+	downloadUrl(songId: string): string {
+		return this.buildUrl("download", { id: songId });
 	}
 
 	/** URL for the `<audio>` element. Binary endpoint — never fetch this. */

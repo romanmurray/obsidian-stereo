@@ -1,5 +1,10 @@
 /* Stereo — all classes prefixed `stereo-`; colors via Obsidian CSS variables. */
 
+body {
+	/* Navidrome's blue, used for the play glyph in every Stereo player. */
+	--stereo-play-color: #1e88e5;
+}
+
 /* Buttons are flat glyphs, not raised cards — they all carry Obsidian's
    native `clickable-icon` class, which themes style consistently. These rules
    only add what that treatment lacks. */
@@ -33,6 +38,14 @@
 	   bar covers (measured by the view), keeping the controls clear of it. */
 	padding: var(--size-4-2) var(--size-4-3)
 		calc(var(--size-4-3) + var(--stereo-status-bar-clearance, 0px));
+}
+
+/* Optional fixed background behind the pane (Settings → Appearance). The view
+   supplies the colour as a literal value, so themes that recolour a variable
+   inside a sidebar cannot change what lands here; the class is what turns the
+   setting on — without it the pane keeps Obsidian's own background. */
+.workspace-leaf-content .view-content.stereo-view.stereo-pane-surface {
+	background-color: var(--stereo-pane-background);
 }
 
 /* Tripled so the utility out-ranks any two-class display rule (e.g. the
@@ -99,82 +112,6 @@
 .stereo-conn-retest {
 	flex: none;
 	font-size: var(--font-ui-small);
-}
-
-/* Segmented control: connected buttons, every choice visible. */
-.stereo-segmented {
-	display: flex;
-	border: 1px solid var(--background-modifier-border);
-	border-radius: var(--radius-m);
-	overflow: hidden;
-}
-
-.stereo-segmented-option {
-	border: none;
-	border-radius: 0;
-	background: transparent;
-	color: var(--text-muted);
-	padding: var(--size-2-2) var(--size-4-2);
-	font-size: var(--font-ui-small);
-	cursor: pointer;
-	box-shadow: none;
-}
-
-.stereo-segmented-option + .stereo-segmented-option {
-	border-left: 1px solid var(--background-modifier-border);
-}
-
-.stereo-segmented-option:hover {
-	color: var(--text-normal);
-	background: var(--background-modifier-hover);
-}
-
-.stereo-segmented-active,
-.stereo-segmented-active:hover {
-	color: var(--text-on-accent);
-	background: var(--interactive-accent);
-	font-weight: var(--font-semibold);
-}
-
-/* Stepper: −/+ around a number field, for values where the number matters. */
-.stereo-stepper {
-	display: flex;
-	align-items: center;
-	gap: var(--size-2-1);
-}
-
-.stereo-stepper-button {
-	display: flex;
-	align-items: center;
-	justify-content: center;
-	width: var(--input-height);
-	height: var(--input-height);
-	padding: 0;
-	border-radius: var(--radius-m);
-	box-shadow: none;
-}
-
-.stereo-stepper-button svg {
-	width: 14px;
-	height: 14px;
-}
-
-.stereo-stepper-button:disabled {
-	color: var(--text-faint);
-	cursor: default;
-}
-
-.stereo-stepper-input {
-	width: 5ch;
-	text-align: center;
-	-moz-appearance: textfield;
-	appearance: textfield;
-}
-
-.stereo-stepper-input::-webkit-outer-spin-button,
-.stereo-stepper-input::-webkit-inner-spin-button {
-	appearance: none;
-	margin: 0;
 }
 
 /* Lyrics preview: renders the font settings live, like the real panel. */
@@ -295,6 +232,7 @@
 /* Album art */
 
 .stereo-art-wrap {
+	position: relative;
 	display: flex;
 	/* Grow into all the leftover vertical space and center the (square) art in
 	   it, so surplus height splits above and below the art instead of dumping
@@ -302,7 +240,8 @@
 	flex: 1;
 	align-items: center;
 	justify-content: center;
-	padding: var(--size-4-2);
+	/* No horizontal padding: the square art gets the full content width. */
+	padding: var(--size-4-2) 0;
 }
 
 .stereo-art {
@@ -345,6 +284,10 @@
 	line-height: 1.5;
 	padding: 0 var(--size-4-3);
 	text-align: var(--stereo-lyrics-align, left);
+	/* Obsidian disables selection on the workspace chrome; lyrics are text
+	   content and must stay selectable/copyable. */
+	user-select: text;
+	-webkit-user-select: text;
 }
 
 /* Breathing room so the first and last synced lines can still center. */
@@ -360,6 +303,8 @@
 	color: var(--text-muted);
 	white-space: pre-wrap;
 	transition: color 150ms ease;
+	user-select: text;
+	-webkit-user-select: text;
 }
 
 .stereo-lyrics-synced .stereo-lyrics-line {
@@ -379,6 +324,28 @@
 	color: var(--text-muted);
 	text-align: center;
 	padding-top: var(--size-4-8);
+}
+
+/* Inline playback queue — read-only rows in the art/lyrics slot. */
+
+.stereo-now-queue-wrap {
+	display: flex;
+	flex: 1;
+	min-height: 120px;
+	/* No horizontal padding: the queue (and its scrollbar) reaches the pane
+	   content edge instead of sitting in an extra 8px + 12px inset. */
+	padding: var(--size-4-2) 0;
+}
+
+.stereo-now-queue {
+	flex: 1;
+	min-width: 0;
+	overflow-y: auto;
+	padding: 0;
+}
+
+.stereo-now-queue-row {
+	cursor: pointer;
 }
 
 /* Section headings on the Favorites page */
@@ -453,13 +420,203 @@
 	display: block;
 }
 
+/* The stage gives the cover and every visualizer one shared square, so the
+   rating/favorite overlays can sit in its corners in all presentation modes. */
+.stereo-art-stage {
+	position: relative;
+	width: min(100%, var(--stereo-art-size, 340px));
+	aspect-ratio: 1;
+	cursor: pointer;
+}
+
+.stereo-art-stage > .stereo-art,
+.stereo-art-stage > .stereo-art-placeholder,
+.stereo-art-stage > .stereo-viz {
+	width: 100%;
+	height: 100%;
+	aspect-ratio: auto;
+}
+
+.stereo-art-stage > .stereo-art {
+	display: block;
+}
+
+/* The viz-mode hide rule sits before the stage block rule above, so repeat it
+   with the stage in the selector to keep the cover hidden. */
+.stereo-art-wrap-viz .stereo-art-stage > .stereo-art {
+	display: none;
+}
+
+.stereo-art-overlays {
+	position: absolute;
+	inset: 0;
+	z-index: 5;
+	pointer-events: none;
+}
+
+.stereo-art-rating {
+	position: absolute;
+	left: 8px;
+	bottom: 8px;
+	display: flex;
+	align-items: center;
+	gap: 6px;
+	pointer-events: auto;
+}
+
+.stereo-button.stereo-art-rating-main {
+	position: relative;
+	width: 34px;
+	height: 34px;
+	flex-shrink: 0;
+}
+
+.stereo-button.stereo-art-rating-main svg {
+	width: 26px;
+	height: 26px;
+}
+
+.stereo-art-rating-stars {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 3px 5px;
+	border-radius: 999px;
+	opacity: 0;
+	pointer-events: none;
+	transform: translateX(-4px);
+	transition: opacity 120ms ease, transform 120ms ease;
+}
+
+.stereo-art-rating:hover .stereo-art-rating-stars,
+.stereo-art-rating:focus-within .stereo-art-rating-stars {
+	opacity: 1;
+	pointer-events: auto;
+	transform: none;
+}
+
+.stereo-art-rating-stars .stereo-rating-star {
+	width: 24px;
+	height: 24px;
+	padding: 0;
+	opacity: 0.85;
+}
+
+.stereo-art-rating-stars .stereo-rating-star:hover {
+	opacity: 1;
+}
+
+.stereo-art-rating-stars .stereo-rating-star svg {
+	width: 18px;
+	height: 18px;
+}
+
+.stereo-button.stereo-art-favorite {
+	position: absolute;
+	right: 8px;
+	bottom: 8px;
+	width: 34px;
+	height: 34px;
+	pointer-events: auto;
+}
+
+.stereo-button.stereo-art-favorite svg {
+	width: 22px;
+	height: 22px;
+}
+
+/* The five-star picker keeps a translucent pill; the collapsed star/heart are
+   bare icons sitting on the corners of the art box. */
+.stereo-art-rating-stars {
+	background: var(--background-secondary);
+	background: color-mix(in srgb, var(--background-secondary) 72%, transparent);
+	border: 1px solid var(--background-modifier-border);
+	border: 1px solid color-mix(in srgb, var(--background-modifier-border) 70%, transparent);
+	box-shadow: var(--shadow-s);
+	backdrop-filter: blur(8px);
+}
+
+.stereo-button.stereo-art-rating-main,
+.stereo-button.stereo-art-favorite {
+	padding: 0;
+	color: var(--text-muted);
+	background: transparent;
+	border: none;
+	box-shadow: none;
+}
+
+.stereo-button.stereo-art-rating-main:hover,
+.stereo-button.stereo-art-favorite:hover {
+	background: transparent;
+}
+
+.stereo-button.stereo-art-rating-main:hover:not(.stereo-button-active),
+.stereo-button.stereo-art-favorite:hover:not(.stereo-button-active) {
+	color: var(--text-normal);
+}
+
+.stereo-button.stereo-art-favorite.stereo-button-active {
+	color: var(--interactive-accent);
+}
+
+.stereo-art-rating-stars .stereo-rating-star {
+	background: transparent;
+	border: none;
+	box-shadow: none;
+	backdrop-filter: none;
+}
+
 /* Track info — the three lines sit in one tight block (title / artist /
-   album), not spread apart by the page gap, so the art gets the room. */
+   album), not spread apart by the page gap, so the art gets the room.
+   When the art slot shows lyrics, the queue or a visualizer, a small cover
+   is attached to the left of the text. */
+
+.stereo-track-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-width: 0;
+}
+
+.stereo-track-cover {
+	flex: 0 0 auto;
+	width: 3.8em;
+	height: 3.8em;
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	overflow: hidden;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	color: var(--text-faint);
+}
+
+.stereo-track-cover-img {
+	display: block;
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.stereo-track-cover-placeholder {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 100%;
+	height: 100%;
+}
+
+.stereo-track-cover-placeholder svg {
+	width: 36%;
+	height: 36%;
+}
 
 .stereo-track-info {
 	display: flex;
+	flex: 1;
 	flex-direction: column;
 	gap: var(--size-2-1);
+	min-width: 0;
 	/* The art wrap (flex: 1) absorbs the surplus and pushes the control cluster
 	   to the bottom, so the title/artist/album block sits statically on top of
 	   the seek bar regardless of Now Playing view or widget size. */
@@ -467,10 +624,46 @@
 
 .stereo-track-title {
 	font-weight: var(--font-bold);
-	font-size: var(--font-ui-large);
+	font-size: var(--font-ui-medium);
 	color: var(--text-normal);
 	text-align: center;
 	line-height: var(--line-height-tight);
+}
+
+/* Small-cover mode: the cover stays at the left edge and the heart is pinned
+   to the right; the text block in between centres its own lines. */
+.stereo-button.stereo-track-heart {
+	position: relative;
+	width: 26px;
+	height: 26px;
+	padding: 2px;
+	color: var(--text-muted);
+	transition: color 120ms ease;
+}
+
+.stereo-track-heart svg {
+	width: 20px;
+	height: 20px;
+}
+
+.stereo-track-heart:hover {
+	color: var(--text-normal);
+}
+
+.stereo-track-heart.stereo-button-active {
+	color: var(--interactive-accent);
+}
+
+.stereo-track-heart.stereo-button-active:hover {
+	color: var(--interactive-accent);
+}
+
+.stereo-track-heart-rating .stereo-favorite-value {
+	display: flex;
+}
+
+.stereo-track-heart-rating.stereo-heart-rating-open .stereo-track-rating-picker {
+	display: flex;
 }
 
 .stereo-track-artist,
@@ -505,22 +698,75 @@
 	min-width: 0; /* let the slider shrink instead of overflowing the row */
 }
 
+/* The wheel target is the zone around the bar, sized to the thumb, so
+   scrolling works a little above and below the thin track. */
+.stereo-seek-zone {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	align-items: center;
+	min-height: var(--slider-thumb-height, 18px);
+}
+
+.stereo-seek-zone .stereo-seek {
+	flex: 1;
+	min-width: 0;
+}
+
+/* Status popup seek: extra breathing room above/below and a smaller handle. */
+.stereo-status-seek-row {
+	margin-block: var(--size-4-1);
+	--slider-thumb-height: 12px;
+	--slider-thumb-width: 12px;
+	--slider-thumb-y: -3px;
+	--slider-thumb-radius: 12px;
+}
+
 .stereo-time {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
 	white-space: nowrap;
 	min-width: 2.8em;
 	text-align: center;
+	/* Clickable: left label rewinds, right label skips ahead. */
+	cursor: pointer;
+	user-select: none;
+	-webkit-user-select: none;
 }
 
 /* Transport — flat glyphs, sized like a real player's controls. */
 
 .stereo-transport-row {
 	display: flex;
+	align-items: center;
+	container-type: inline-size;
+}
+
+/* Side zones hold repeat (left) and shuffle (right) when the setting moves
+   them here. Empty zones still take equal space, keeping prev/play/next centred. */
+.stereo-transport-side {
+	display: flex;
+	align-items: center;
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.stereo-transport-side-left {
+	justify-content: flex-start;
+}
+
+.stereo-transport-side-right {
+	justify-content: flex-end;
+}
+
+.stereo-transport-main {
+	display: flex;
 	justify-content: center;
 	align-items: center;
+	flex: 0 0 auto;
 	/* Generous spacing normally; the gaps give way in very narrow panes. */
 	gap: min(var(--size-4-5), 6%);
+	gap: min(var(--size-4-5), 6cqw);
 }
 
 .stereo-transport-row .stereo-button svg {
@@ -528,43 +774,471 @@
 	height: 22px;
 }
 
-.stereo-play-button {
-	color: var(--text-normal);
-}
-
 .stereo-transport-row .stereo-play-button svg {
 	width: 34px;
 	height: 34px;
 }
 
-/* Volume */
+/* Very narrow panes: shrink the central group too, so the side modes keep
+   their share of the row instead of colliding with prev/next. */
+@container (max-width: 160px) {
+	.stereo-transport-main {
+		gap: var(--size-4-1);
+	}
 
-.stereo-volume-row {
-	display: flex;
-	align-items: center;
-	gap: var(--size-4-2);
+	.stereo-transport-main .stereo-button svg {
+		width: 18px;
+		height: 18px;
+	}
+
+	.stereo-transport-main .stereo-play-button svg {
+		width: 28px;
+		height: 28px;
+	}
 }
 
-.stereo-volume-icon {
-	display: flex;
+/* Mode toggles on the transport sides (both players) are secondary controls:
+   a smaller glyph and a dimmed idle color keep them from competing with
+   prev/play/next. */
+.stereo-transport-side .stereo-button,
+.stereo-status-transport-side .stereo-button {
 	color: var(--text-muted);
+	opacity: 0.7;
+	transition: color 120ms ease, opacity 120ms ease;
 }
 
-.stereo-volume {
-	flex: 1;
-	min-width: 0; /* let the slider shrink instead of overflowing the row */
+.stereo-transport-side .stereo-button:hover,
+.stereo-transport-side .stereo-button:focus-visible,
+.stereo-status-transport-side .stereo-button:hover,
+.stereo-status-transport-side .stereo-button:focus-visible {
+	color: var(--text-normal);
+	opacity: 1;
+}
+
+.stereo-transport-side .stereo-button.stereo-button-active,
+.stereo-status-transport-side .stereo-button.stereo-button-active {
+	color: var(--interactive-accent);
+	opacity: 1;
+}
+
+/* The side buttons shrink with their zone instead of spilling over the
+   central group; the glyph follows the row width down to a legible floor. */
+.stereo-transport-side .stereo-button {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	padding: clamp(1px, 0.8cqw, 2px);
+}
+
+.stereo-transport-side .stereo-button svg {
+	width: clamp(10px, 6cqw, 16px);
+	height: clamp(10px, 6cqw, 16px);
+}
+
+/* Muted state colors: pause is red, play is Navidrome blue. Opacity keeps
+   them calm in both light and dark themes without dimming the button chrome. */
+.stereo-play-toggle:not(:disabled) svg {
+	opacity: 0.7;
+}
+
+.stereo-play-toggle.stereo-playing {
+	color: var(--color-red);
+}
+
+.stereo-play-toggle:not(.stereo-playing) {
+	color: var(--stereo-play-color, #1e88e5);
+}
+
+.stereo-play-toggle:not(:disabled):hover svg {
+	opacity: 0.9;
+}
+
+/* The play state reads brighter than the muted pause state. */
+.stereo-play-toggle:not(.stereo-playing):not(:disabled) svg {
+	opacity: 0.95;
+}
+
+.stereo-play-toggle:disabled {
+	color: var(--text-faint);
+}
+
+/* Volume popover (extras row) */
+
+.stereo-volume-control {
+	position: relative;
+	display: flex;
+}
+
+.stereo-volume-control > .stereo-button {
+	width: 100%;
+	height: 100%;
+	padding: 0;
+}
+
+.stereo-volume-popup {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--size-2-2));
+	z-index: 20;
+	width: 48px;
+	height: 234px;
+	--stereo-volume-level: 0%;
+	--stereo-volume-ratio: 0;
+	--stereo-volume-track: 198px;
+	--stereo-volume-slot: 16px;
+	padding: var(--size-2-2);
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	box-shadow: var(--shadow-s);
+}
+
+/* Decorative right triangle: right angle top-left, base on top (100%),
+   hypotenuse on the right, apex at the bottom-left (0%). */
+.stereo-volume-rail {
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 28px;
+	height: var(--stereo-volume-track);
+	transform: translate(-50%, -50%);
+	clip-path: polygon(0 0, 100% 0, 0 100%);
+	background: linear-gradient(
+		to top,
+		var(--interactive-accent) 0 var(--stereo-volume-level),
+		var(--background-modifier-border) var(--stereo-volume-level) 100%
+	);
+	pointer-events: none;
+	z-index: 1;
+}
+
+/* The visible slot is a plain div so it stays perfectly centred and sized
+   regardless of theme or native thumb styling. It follows the slider value. */
+.stereo-volume-slot {
+	position: absolute;
+	left: 50%;
+	bottom: calc(
+		(100% - var(--stereo-volume-track)) / 2 +
+			(var(--stereo-volume-track) - var(--stereo-volume-slot)) *
+			var(--stereo-volume-ratio)
+	);
+	width: 40px;
+	height: var(--stereo-volume-slot);
+	transform: translateX(-50%);
+	border-radius: 999px;
+	background: var(--interactive-accent);
+	box-shadow: 0 0 0 2px var(--background-secondary);
+	pointer-events: none;
+	z-index: 2;
+}
+
+/* The native input stays on top for dragging, clicking and keyboard. Its
+   own track and thumb are invisible, so only the div slot shows through. */
+.stereo-volume-popup input.stereo-volume {
+	position: absolute;
+	top: 50%;
+	left: 50%;
+	width: var(--stereo-volume-track);
+	height: 40px;
+	margin: 0;
+	padding: 0;
+	border: none;
+	overflow: visible;
+	appearance: none;
+	-webkit-appearance: none;
+	background: transparent;
+	transform: translate(-50%, -50%) rotate(-90deg);
+	z-index: 3;
+}
+
+.stereo-volume-popup input.stereo-volume::-webkit-slider-runnable-track {
+	height: 8px;
+	margin: 0;
+	border: none;
+	border-radius: 4px;
+	background: transparent;
+}
+
+.stereo-volume-popup input.stereo-volume::-webkit-slider-thumb {
+	-webkit-appearance: none;
+	width: 16px;
+	height: 40px;
+	margin-top: -16px;
+	border: none;
+	border-radius: 999px;
+	background: transparent;
+	box-shadow: none;
+	opacity: 0;
 }
 
 /* Extras */
 
 .stereo-extras-row {
 	display: flex;
+	align-items: center;
 	justify-content: center;
-	gap: var(--size-4-2);
+	flex-wrap: nowrap;
+	gap: clamp(2px, 1.6%, 8px);
+}
+
+/* Every control keeps the historical maximum button size when the row is
+   roomy, and shrinks together when the pane is narrow. */
+.stereo-extras-row > .stereo-button,
+.stereo-extras-row > .stereo-volume-control,
+.stereo-extras-row > .stereo-rating-control {
+	flex: 1 1 0;
+	min-width: 16px;
+	max-width: 32px;
+	min-height: 16px;
+	max-height: 32px;
+	aspect-ratio: 1;
+	height: auto;
+}
+
+.stereo-extras-row > .stereo-button {
+	padding: 0;
+}
+
+.stereo-extras-row > .stereo-button svg,
+.stereo-extras-row > .stereo-volume-control > .stereo-button svg {
+	width: 62%;
+	height: 62%;
+	min-width: 12px;
+	min-height: 12px;
+	max-width: 18px;
+	max-height: 18px;
 }
 
 .stereo-button-active {
 	color: var(--interactive-accent);
+}
+
+/* Filled heart in both players and detail headers; row hearts share the fill. */
+.stereo-heart-button svg {
+	fill: transparent;
+	transition: fill 120ms ease;
+}
+
+.stereo-heart-button.stereo-button-active svg,
+.stereo-heart-button.stereo-button-active svg path {
+	fill: currentColor;
+}
+
+/* Per-row favorite + rating control. A plain heart click toggles favorite;
+   the rating number lives on the heart and the five-star picker opens on
+   hover/focus. Inactive unrated hearts stay quiet until the row is hovered. */
+.stereo-heart-rating {
+	position: relative;
+	display: flex;
+	flex-shrink: 0;
+}
+
+.stereo-button.stereo-song-heart {
+	position: relative;
+	flex-shrink: 0;
+	width: 28px;
+	height: 28px;
+	padding: 2px;
+	color: var(--text-faint);
+	opacity: 0;
+	pointer-events: none;
+	transition: opacity 120ms ease, color 120ms ease;
+}
+
+.stereo-button.stereo-song-heart svg {
+	width: 20px;
+	height: 20px;
+}
+
+.stereo-favorite-value {
+	position: absolute;
+	inset: 0;
+	display: none;
+	align-items: center;
+	justify-content: center;
+	font-size: 9px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	color: var(--interactive-accent);
+	pointer-events: none;
+}
+
+.stereo-ratings-enabled .stereo-favorite-value {
+	display: flex;
+}
+
+.stereo-song-heart.stereo-button-active .stereo-favorite-value,
+.stereo-mini-heart.stereo-button-active .stereo-favorite-value,
+.stereo-track-heart.stereo-button-active .stereo-favorite-value {
+	color: var(--text-on-accent, var(--background-primary));
+}
+
+.stereo-list-row:hover .stereo-song-heart,
+.stereo-queue-row:hover .stereo-song-heart,
+.stereo-song-heart:focus-visible,
+.stereo-ratings-enabled .stereo-heart-rating.stereo-has-rating .stereo-song-heart {
+	opacity: 1;
+	pointer-events: auto;
+}
+
+.stereo-song-heart.stereo-button-active {
+	opacity: 1;
+	pointer-events: auto;
+	color: var(--interactive-accent);
+}
+
+.stereo-song-heart:hover {
+	color: var(--text-normal);
+}
+
+.stereo-song-heart.stereo-button-active:hover {
+	color: var(--interactive-accent);
+}
+
+/* Five-star picker floating left over the row name. */
+.stereo-heart-rating-picker {
+	display: none;
+	position: absolute;
+	right: calc(100% + 4px);
+	top: 50%;
+	transform: translateY(-50%);
+	z-index: 30;
+	align-items: center;
+	gap: 2px;
+	padding: 4px 5px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	box-shadow: var(--shadow-s);
+	white-space: nowrap;
+}
+
+.stereo-ratings-enabled .stereo-heart-rating.stereo-heart-rating-open .stereo-heart-rating-picker {
+	display: flex;
+}
+
+.stereo-mini-heart-rating.stereo-heart-rating-open .stereo-mini-rating-picker {
+	display: flex;
+}
+
+.stereo-heart-rating-picker .stereo-rating-star {
+	width: 22px;
+	height: 22px;
+}
+
+.stereo-heart-rating-picker .stereo-rating-star svg {
+	width: 18px;
+	height: 18px;
+}
+
+/* Star ratings. The summary star carries the current value; five-star rows are
+   used in lists, the cover overlay and the extras popup. */
+.stereo-rating-summary {
+	position: relative;
+	color: var(--text-muted);
+}
+
+.stereo-rating-summary svg {
+	fill: transparent;
+	transition: fill 120ms ease;
+}
+
+.stereo-rating-summary.stereo-button-active {
+	color: var(--interactive-accent);
+}
+
+.stereo-rating-summary.stereo-rating-empty {
+	color: var(--text-muted);
+}
+
+.stereo-rating-summary:disabled {
+	color: var(--text-faint);
+}
+
+.stereo-rating-value {
+	position: absolute;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	font-size: 10px;
+	font-weight: 600;
+	font-variant-numeric: tabular-nums;
+	pointer-events: none;
+}
+
+.stereo-rating-star {
+	padding: 0;
+	color: var(--text-faint);
+}
+
+.stereo-rating-star svg {
+	fill: transparent;
+	transition: fill 120ms ease;
+}
+
+.stereo-rating-star.stereo-rating-star-filled {
+	color: var(--interactive-accent);
+}
+
+.stereo-rating-star.stereo-rating-star-filled svg,
+.stereo-rating-star.stereo-rating-star-filled svg path {
+	fill: currentColor;
+}
+
+/* Hover preview: the stars up to the pointer are filled dimly. */
+.stereo-rating-star.stereo-rating-star-preview {
+	opacity: 0.45;
+}
+
+/* Extras-row rating control and its upward picker. */
+.stereo-rating-control {
+	position: relative;
+	display: flex;
+}
+
+.stereo-rating-control > .stereo-rating-summary {
+	width: 100%;
+	height: 100%;
+	padding: 0;
+}
+
+.stereo-rating-control .stereo-rating-summary svg {
+	width: 75%;
+	height: 75%;
+	min-width: 14px;
+	min-height: 14px;
+	max-width: 24px;
+	max-height: 24px;
+}
+
+.stereo-rating-control .stereo-rating-value {
+	font-size: 9px;
+}
+
+.stereo-rating-popup {
+	position: absolute;
+	right: 0;
+	bottom: calc(100% + var(--size-2-2));
+	z-index: 20;
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	padding: 6px;
+	background: var(--background-secondary);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	box-shadow: var(--shadow-s);
+}
+
+.stereo-rating-popup .stereo-rating-star {
+	width: 26px;
+	height: 26px;
+}
+
+.stereo-rating-popup .stereo-rating-star svg {
+	width: 20px;
+	height: 20px;
 }
 
 
@@ -693,6 +1367,14 @@
 	height: 14px;
 }
 
+.stereo-queue-row-duration {
+	flex-shrink: 0;
+	font-size: var(--font-ui-smaller);
+	color: var(--text-muted);
+	white-space: nowrap;
+	font-variant-numeric: tabular-nums;
+}
+
 .stereo-queue-row-meta {
 	flex: 1;
 	min-width: 0;
@@ -714,6 +1396,16 @@
 	text-overflow: ellipsis;
 }
 
+/* A queue entry the active server no longer has: dimmed, still selectable. */
+.stereo-queue-row-unavailable {
+	opacity: 0.55;
+}
+
+.stereo-queue-row-unavailable .stereo-queue-row-title,
+.stereo-queue-row-unavailable .stereo-status-queue-title {
+	color: var(--text-faint);
+}
+
 /* Library — sub-tabs */
 
 .stereo-subtabs {
@@ -731,6 +1423,19 @@
 .stereo-history-row {
 	cursor: default;
 	flex-shrink: 0;
+}
+
+.stereo-history-meta-line {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	min-width: 0;
+}
+
+.stereo-history-meta-line time {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 .stereo-history-cover {
@@ -904,8 +1609,16 @@
 	min-width: 0;
 }
 
+.stereo-card-cover-wrap {
+	position: relative;
+	width: 100%;
+	aspect-ratio: 1;
+	border-radius: var(--radius-m);
+}
+
 .stereo-card-cover {
 	width: 100%;
+	height: 100%;
 	aspect-ratio: 1;
 	object-fit: cover;
 	border-radius: var(--radius-m);
@@ -965,6 +1678,16 @@
 	background: var(--background-modifier-hover);
 }
 
+/* The playing track: accent title, quiet hover background. */
+.stereo-list-row-current {
+	background: var(--background-modifier-hover);
+}
+
+.stereo-list-row-current .stereo-list-row-title {
+	color: var(--interactive-accent);
+	font-weight: var(--font-semibold);
+}
+
 .stereo-list-row-icon {
 	display: flex;
 	color: var(--text-muted);
@@ -989,6 +1712,93 @@
 	text-overflow: ellipsis;
 }
 
+.stereo-title-line {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+	min-width: 0;
+}
+
+.stereo-title-line .stereo-list-row-title,
+.stereo-title-line .stereo-card-title {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.stereo-title-line .stereo-card-title {
+	margin-top: 0;
+}
+
+.stereo-card-title-line {
+	margin-top: var(--size-2-2);
+}
+
+.stereo-external-badge {
+	flex: 0 0 auto;
+	padding: 0 var(--size-2-1);
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: var(--background-secondary);
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.5;
+	white-space: nowrap;
+}
+
+.stereo-list-row-thumb-wrap {
+	position: relative;
+	display: flex;
+	width: 32px;
+	height: 32px;
+	flex-shrink: 0;
+	border-radius: var(--radius-s);
+}
+
+.stereo-list-row-thumb-wrap .stereo-list-row-thumb {
+	width: 100%;
+	height: 100%;
+}
+
+.stereo-list-row-external .stereo-list-row-thumb-wrap::before,
+.stereo-card-external .stereo-card-cover-wrap::before {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 0;
+	border-radius: inherit;
+	background:
+		linear-gradient(45deg, transparent 46.5%, rgba(80, 80, 80, 0.62) 46.5% 53.5%, transparent 53.5%),
+		linear-gradient(-45deg, transparent 46.5%, rgba(80, 80, 80, 0.62) 46.5% 53.5%, transparent 53.5%);
+	pointer-events: none;
+}
+
+.stereo-list-row-external .stereo-list-row-thumb-wrap::after,
+.stereo-card-external .stereo-card-cover-wrap::after {
+	content: "";
+	position: absolute;
+	inset: 0;
+	z-index: 1;
+	box-sizing: border-box;
+	padding: 10%;
+	border-radius: inherit;
+	background: rgba(80, 80, 80, 0.62);
+	pointer-events: none;
+	-webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+	-webkit-mask-composite: xor;
+	mask-composite: exclude;
+}
+
+.stereo-hide-external-marks .stereo-external-badge {
+	display: none;
+}
+
+.stereo-hide-external-marks .stereo-list-row-external .stereo-list-row-thumb-wrap::before,
+.stereo-hide-external-marks .stereo-card-external .stereo-card-cover-wrap::before,
+.stereo-hide-external-marks .stereo-list-row-external .stereo-list-row-thumb-wrap::after,
+.stereo-hide-external-marks .stereo-card-external .stereo-card-cover-wrap::after {
+	content: none;
+}
+
 .stereo-list-row-sub {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
@@ -997,10 +1807,15 @@
 	text-overflow: ellipsis;
 }
 
+.stereo-list-row-plays,
 .stereo-list-row-duration {
 	font-size: var(--font-ui-smaller);
 	color: var(--text-muted);
 	white-space: nowrap;
+}
+
+.stereo-list-row-plays {
+	flex: 0 0 auto;
 }
 
 .stereo-track-list {
@@ -1043,8 +1858,8 @@
 
 .stereo-mini {
 	display: flex;
-	align-items: center;
-	gap: var(--size-4-2);
+	flex-direction: column;
+	gap: var(--size-2-2);
 	border-top: 1px solid var(--background-modifier-border);
 	padding-top: var(--size-4-2);
 	margin-top: var(--size-4-2);
@@ -1056,6 +1871,67 @@
 		opacity: 0;
 		transform: translateY(10px);
 	}
+}
+
+.stereo-mini-top {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+}
+
+.stereo-mini-bottom {
+	display: flex;
+	align-items: center;
+	gap: var(--size-2-2);
+}
+
+.stereo-mini-bottom .stereo-mini-seek {
+	flex: 1;
+	min-width: 0;
+}
+
+.stereo-mini-bottom .stereo-button svg {
+	width: 18px;
+	height: 18px;
+}
+
+.stereo-mini-bottom .stereo-play-toggle svg {
+	width: 28px;
+	height: 28px;
+}
+
+.stereo-mini-bottom .stereo-mini-skip svg {
+	width: 18px;
+	height: 18px;
+}
+
+.stereo-mini-heart {
+	position: relative;
+}
+
+.stereo-mini-top .stereo-mini-heart svg {
+	width: 24px;
+	height: 24px;
+}
+
+.stereo-mini-heart-rating .stereo-favorite-value {
+	display: flex;
+}
+
+.stereo-mini-time {
+	min-width: 2.6em;
+	text-align: right;
+	font-variant-numeric: tabular-nums;
+}
+
+/* The right-hand timer hugs the slider from the other side. */
+.stereo-mini-remaining {
+	text-align: left;
+}
+
+/* Pull the left timer into the pane's left padding, closer to the edge. */
+.stereo-mini-bottom > .stereo-mini-time:first-child {
+	margin-inline-start: calc(-1 * var(--size-4-2));
 }
 
 .stereo-mini-thumb {
@@ -1088,20 +1964,664 @@
 	flex: 1;
 	min-width: 0;
 	cursor: pointer;
+	text-align: center;
 }
 
 .stereo-mini-title {
 	color: var(--text-normal);
 	font-size: var(--font-ui-small);
+	font-weight: var(--font-semibold);
+	line-height: var(--line-height-tight);
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
 
-.stereo-mini-artist {
+.stereo-mini-byline {
+	display: flex;
+	/* `safe` keeps the byline start-aligned if it ever overflows, instead of
+	   clipping the artist on the left. */
+	justify-content: safe center;
+	gap: 0.35em;
+	min-width: 0;
+	overflow: hidden;
 	color: var(--text-muted);
 	font-size: var(--font-ui-smaller);
+	line-height: var(--line-height-tight);
 	white-space: nowrap;
+}
+
+.stereo-mini-artist,
+.stereo-mini-album {
+	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
+}
+
+/* When the mini bar narrows, only the album gives way: the artist keeps its
+   full width and the separator never shrinks, so the byline reads
+   "Artist - Albu…" instead of truncating both names. */
+.stereo-mini-artist,
+.stereo-mini-sep {
+	flex-shrink: 0;
+}
+
+.stereo-mini-link {
+	cursor: pointer;
+	text-decoration: underline;
+	text-underline-offset: 2px;
+}
+
+.stereo-mini-link:hover {
+	color: var(--text-normal);
+}
+
+/* --- Share links --- */
+
+.workspace-leaf-content .view-content.stereo-shares-view {
+	padding: var(--size-4-6);
+}
+
+.stereo-share-error {
+	min-height: 1em;
+	color: var(--text-error);
+	font-size: var(--font-ui-smaller);
+}
+
+.stereo-share-status {
+	min-height: 1.4em;
+	margin: var(--size-4-2) 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	line-height: var(--line-height-normal);
+}
+
+.stereo-share-status.stereo-share-error {
+	color: var(--text-error);
+}
+
+.stereo-share-status button {
+	margin-top: var(--size-4-2);
+}
+
+.stereo-share-url {
+	margin-top: var(--size-4-1);
+	color: var(--text-faint);
+	font-family: var(--font-monospace);
+	font-size: var(--font-ui-smaller);
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.stereo-share-item.stereo-share-expired {
+	opacity: 0.7;
+}
+
+/* --- Servers --- */
+
+.stereo-server-list {
+	display: flex;
+	flex-direction: column;
+	gap: 8px;
+	max-height: 60vh;
+	overflow-y: auto;
+	margin-top: 8px;
+}
+
+.stereo-server-row {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 10px;
+	padding: 10px 12px;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+}
+
+.stereo-server-row-active {
+	border-color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.stereo-server-row-main {
+	flex: 1 1 260px;
+	min-width: 0;
+}
+
+.stereo-server-row-title {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 8px;
+	font-weight: var(--font-semibold);
+	overflow-wrap: anywhere;
+}
+
+.stereo-server-row-meta {
+	margin-top: 2px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: var(--line-height-normal);
+}
+
+.stereo-server-row-actions {
+	display: flex;
+	flex-shrink: 0;
+	gap: 2px;
+}
+
+.stereo-server-active-badge {
+	padding: 1px 6px;
+	border-radius: var(--radius-s);
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	font-size: var(--font-ui-smaller);
+	font-weight: var(--font-normal);
+}
+
+.stereo-settings-servers {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 8px;
+}
+
+.stereo-settings-servers .stereo-server-list {
+	max-height: none;
+	overflow: visible;
+	margin-top: 0;
+}
+
+.stereo-server-radio {
+	flex-shrink: 0;
+	margin: 2px 0 0;
+}
+
+.stereo-server-add {
+	align-self: flex-start;
+	margin-top: 2px;
+}
+
+/* Status-bar player */
+
+.status-bar .stereo-status-bar-item {
+	display: flex;
+	align-items: center;
+	height: 100%;
+	padding: 0;
+}
+
+.stereo-status-bar-button {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 100%;
+	padding: 0;
+	border: none;
+	background: transparent;
+	box-shadow: none;
+}
+
+.stereo-status-bar-button svg {
+	width: 20px;
+	height: 20px;
+}
+
+.stereo-status-transport {
+	display: flex;
+	align-items: center;
+	height: 100%;
+	gap: 1px;
+}
+
+.stereo-status-transport .stereo-status-bar-button {
+	width: 24px;
+	height: 100%;
+}
+
+.stereo-status-transport .stereo-status-bar-button svg {
+	width: 20px;
+	height: 20px;
+}
+
+.stereo-status-transport .stereo-status-nav {
+	color: var(--stereo-play-color, #1e88e5);
+}
+
+.stereo-status-transport .stereo-play-toggle:not(.stereo-playing) {
+	color: var(--stereo-play-color, #1e88e5);
+}
+
+.stereo-status-transport .stereo-play-toggle.stereo-playing {
+	color: var(--color-red);
+}
+
+.stereo-status-transport .stereo-status-bar-button[aria-disabled="true"] {
+	color: var(--text-faint);
+	cursor: default;
+}
+
+.stereo-status-bar-button.stereo-status-idle {
+	color: var(--text-muted);
+}
+
+.stereo-status-bar-button.stereo-play-toggle:not(.stereo-playing) {
+	color: var(--stereo-play-color, #1e88e5);
+}
+
+.stereo-status-bar-button.stereo-play-toggle.stereo-playing {
+	color: var(--color-red);
+}
+
+.stereo-status-popup {
+	position: fixed;
+	z-index: var(--layer-menu, 1000);
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-1);
+	width: min(280px, calc(100vw - 16px));
+	max-height: calc(100vh - 16px);
+	/* The queue list owns the only scrollbar; the popup itself never scrolls. */
+	overflow: hidden;
+	padding: var(--size-4-3);
+	box-sizing: border-box;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	/* Always the sidebar colour, whatever the pane background setting says. */
+	background: var(--background-secondary);
+	box-shadow: var(--shadow-s);
+	color: var(--text-normal);
+	transform: scale(var(--stereo-status-scale, 1));
+	transform-origin: bottom left;
+}
+
+.stereo-status-queue {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	min-height: 0;
+	overflow: hidden;
+	padding-bottom: var(--size-2-2);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.stereo-status-queue-list {
+	display: flex;
+	flex-direction: column;
+	flex: 1 1 auto;
+	min-height: 0;
+	gap: 2px;
+	height: var(--stereo-status-rows-height, 222px);
+	overflow-y: auto;
+}
+
+/* Lyrics share the queue's top slot in the mini player; the shared
+   .stereo-lyrics element supplies the font, colours and synced highlight. */
+.stereo-status-lyrics {
+	display: flex;
+	flex-direction: column;
+	flex: 0 1 auto;
+	height: var(--stereo-status-rows-height, 222px);
+	min-height: 0;
+	overflow: hidden;
+	padding-bottom: var(--size-2-2);
+	border-bottom: 1px solid var(--background-modifier-border);
+}
+
+.stereo-status-lyrics .stereo-lyrics {
+	flex: 1;
+	min-height: 0;
+	padding: 0 var(--size-4-2);
+}
+
+.stereo-status-queue-row {
+	display: flex;
+	flex: 0 0 30px;
+	align-items: center;
+	gap: var(--size-4-2);
+	height: 30px;
+	min-height: 30px;
+	padding: 0 4px;
+	border-radius: var(--radius-s);
+	cursor: pointer;
+	color: var(--text-normal);
+	box-sizing: border-box;
+	overflow: hidden;
+}
+
+.stereo-status-queue-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.stereo-status-queue-row:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
+}
+
+.stereo-status-queue-current {
+	color: var(--interactive-accent);
+	background: var(--background-modifier-hover);
+}
+
+.stereo-status-queue-number {
+	flex: 0 0 auto;
+	width: 1.6em;
+	color: var(--text-faint);
+	font-size: var(--font-ui-smaller);
+	text-align: right;
+}
+
+.stereo-status-queue-meta {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+	line-height: 1.15;
+}
+
+.stereo-status-queue-title {
+	overflow: hidden;
+	font-size: var(--font-ui-small);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stereo-status-queue-artist {
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stereo-status-queue-empty {
+	padding: var(--size-4-2) 0;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+	text-align: center;
+}
+
+.stereo-status-header {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	min-width: 0;
+}
+
+.stereo-status-cover {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	width: 44px;
+	height: 44px;
+	overflow: hidden;
+	border-radius: var(--radius-s);
+	/* The popup itself is the sidebar colour, so the empty-art tile takes the
+	   opposite end of the scale to stay visible against it. */
+	background: var(--background-primary);
+}
+
+.stereo-status-cover-img {
+	width: 100%;
+	height: 100%;
+	object-fit: cover;
+}
+
+.stereo-status-cover-placeholder {
+	display: flex;
+	color: var(--text-faint);
+}
+
+.stereo-status-cover-placeholder svg {
+	width: 20px;
+	height: 20px;
+}
+
+.stereo-status-header-text {
+	display: flex;
+	flex-direction: column;
+	gap: 1px;
+	min-width: 0;
+}
+
+.stereo-status-popup-title {
+	overflow: hidden;
+	color: var(--interactive-accent);
+	font-size: var(--font-ui-small);
+	font-weight: 600;
+	line-height: 1.25;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stereo-status-popup-title-empty {
+	color: var(--text-muted);
+}
+
+.stereo-status-popup-artist,
+.stereo-status-popup-album {
+	overflow: hidden;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	line-height: 1.25;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stereo-status-popup-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-1);
+}
+
+.stereo-status-popup-transport {
+	gap: var(--size-4-1);
+	padding-block: var(--size-4-1);
+}
+
+.stereo-status-transport-side {
+	display: flex;
+	align-items: center;
+	flex: 1 1 0;
+}
+
+.stereo-status-transport-left {
+	justify-content: flex-start;
+}
+
+.stereo-status-transport-right {
+	justify-content: flex-end;
+}
+
+.stereo-status-transport-main {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	flex: 0 0 auto;
+	gap: var(--size-4-3);
+}
+
+.stereo-status-popup-transport .stereo-button svg {
+	width: 22px;
+	height: 22px;
+}
+
+.stereo-status-popup-transport .stereo-play-toggle svg {
+	width: 30px;
+	height: 30px;
+}
+
+/* Same secondary treatment for repeat/shuffle beside prev/play/next. */
+.stereo-status-transport-side .stereo-button svg {
+	width: 15px;
+	height: 15px;
+}
+
+.stereo-status-popup-rating {
+	justify-content: center;
+	gap: var(--size-4-2);
+}
+
+.stereo-status-stars {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+}
+
+.stereo-status-stars .stereo-rating-star {
+	width: 22px;
+	height: 22px;
+}
+
+.stereo-status-stars .stereo-rating-star svg {
+	width: 17px;
+	height: 17px;
+}
+
+.stereo-status-popup-extras {
+	justify-content: flex-start;
+	gap: 2px;
+	flex-wrap: nowrap;
+	padding-top: var(--size-2-2);
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.stereo-status-extras-main,
+.stereo-status-extras-open {
+	display: flex;
+	align-items: center;
+	gap: 2px;
+	min-width: 0;
+}
+
+.stereo-status-extras-main {
+	flex: 0 1 auto;
+}
+
+.stereo-status-extras-open {
+	flex: 0 1 auto;
+	margin-left: auto;
+}
+
+.stereo-status-popup-button {
+	width: 28px;
+	height: 28px;
+	padding: 0;
+}
+
+.stereo-status-popup-button svg {
+	width: 16px;
+	height: 16px;
+}
+
+.stereo-status-popup-extras .stereo-status-popup-button {
+	flex: 0 1 24px;
+	width: 24px;
+	height: 24px;
+	min-width: 18px;
+}
+
+.stereo-status-popup-extras .stereo-status-popup-button svg {
+	width: 15px;
+	height: 15px;
+}
+
+.stereo-status-volume-control {
+	display: flex;
+	flex: 0 1 24px;
+	width: 24px;
+	height: 24px;
+	min-width: 18px;
+}
+
+.stereo-status-volume-control > .stereo-status-popup-button {
+	flex: 1 1 auto;
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+}
+
+.stereo-status-volume-row {
+	display: flex;
+	align-items: center;
+	padding: 0 2px;
+}
+
+.stereo-status-volume-slider {
+	width: 100%;
+	margin: 0;
+	accent-color: var(--interactive-accent);
+}
+
+.stereo-status-servers {
+	margin-top: var(--size-2-1);
+	padding-top: var(--size-2-2);
+	border-top: 1px solid var(--background-modifier-border);
+}
+
+.stereo-status-server-list {
+	display: flex;
+	flex-direction: column;
+	gap: 2px;
+	max-height: 150px;
+	overflow-y: auto;
+}
+
+/* Few servers fit on one line — show the switchers side by side. */
+.stereo-status-server-list.stereo-status-servers-inline {
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	max-height: none;
+	overflow: visible;
+}
+
+.stereo-status-server-row {
+	display: flex;
+	align-items: center;
+	gap: calc(var(--size-4-2) / 1.5);
+	padding: 2px 4px;
+	border-radius: var(--radius-s);
+	cursor: pointer;
+	color: var(--text-normal);
+	font-size: calc(1em / 1.5);
+}
+
+.stereo-status-server-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.stereo-status-server-row:focus-visible {
+	outline: 2px solid var(--interactive-accent);
+	outline-offset: 1px;
+}
+
+.stereo-status-server-dot {
+	flex: 0 0 auto;
+	width: calc(7px / 1.5);
+	height: calc(7px / 1.5);
+	border-radius: 50%;
+	background: currentColor;
+	opacity: 0.7;
+}
+
+.stereo-status-server-name {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.stereo-status-server-active {
+	color: var(--color-green);
+}
+
+.stereo-status-server-error {
+	color: var(--color-red);
+}
+
+.stereo-status-server-empty {
+	padding: 2px 6px;
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
 }
